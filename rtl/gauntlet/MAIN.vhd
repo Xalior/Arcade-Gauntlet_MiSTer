@@ -58,7 +58,14 @@ entity MAIN is
 		-- external program ROMs
 		O_MP_EN				: out	std_logic;
 		O_MP_ADDR			: out	std_logic_vector(18 downto 0) := (others=>'0');
-		I_MP_DATA			: in	std_logic_vector(15 downto 0) := (others=>'0')
+		I_MP_DATA			: in	std_logic_vector(15 downto 0) := (others=>'0');
+
+		-- save state bus, used only while the core clocks are stopped
+		I_SS_CLK				: in	std_logic := '0';
+		I_SS_A				: in	std_logic_vector(15 downto 0) := (others=>'0');
+		I_SS_WE				: in	std_logic := '0';
+		I_SS_D				: in	std_logic_vector( 7 downto 0) := (others=>'0');
+		O_SS_Q				: out	std_logic_vector( 7 downto 0)
 	);
 end MAIN;
 
@@ -204,6 +211,28 @@ architecture RTL of MAIN is
 	signal
 		slv_cpu_ad
 								: std_logic_vector(31 downto 0) := (others=>'0');
+
+	-- save state bus: work RAM at 6000-7FFF (11A, 11B, 12A, 12B), EEPROM at 9800-99FF
+	signal
+		sl_SS_WRAM,
+		sl_SS_11A,
+		sl_SS_11B,
+		sl_SS_12A,
+		sl_SS_12B,
+		sl_SS_EEP,
+		sl_SS_EEP_G1,
+		sl_SS_EEP_G2,
+		sl_SS_EEP_V2
+								: std_logic := '0';
+	signal
+		slv_SS_11A,
+		slv_SS_11B,
+		slv_SS_12A,
+		slv_SS_12B,
+		slv_SS_EEP_G1,
+		slv_SS_EEP_G2,
+		slv_SS_EEP_V2
+								: std_logic_vector( 7 downto 0) := (others=>'0');
 begin
 	O_ADDR		<= slv_cpu_ad(14 downto 1);
 	O_DATA		<= slv_cpu_do;
@@ -414,10 +443,14 @@ begin
 --	gen_ram : if slap_type = 118 generate
 		sl_WRH <= not sl_WHn;
 		sl_WRL <= not sl_WLn;
-		p_RAM_11A : entity work.RAM_2K8 port map (I_MCKR => I_XCKR, I_EN => sl_RAM0, I_WR => sl_WRH, I_ADDR => slv_cpu_ad(11 downto 1), I_DATA => slv_cpu_do(15 downto 8), O_DATA => slv_11A_data );
-		p_RAM_11B : entity work.RAM_2K8 port map (I_MCKR => I_XCKR, I_EN => sl_RAM0, I_WR => sl_WRL, I_ADDR => slv_cpu_ad(11 downto 1), I_DATA => slv_cpu_do( 7 downto 0), O_DATA => slv_11B_data );
-		p_RAM_12A : entity work.RAM_2K8 port map (I_MCKR => I_XCKR, I_EN => sl_RAM1, I_WR => sl_WRH, I_ADDR => slv_cpu_ad(11 downto 1), I_DATA => slv_cpu_do(15 downto 8), O_DATA => slv_12A_data );
-		p_RAM_12B : entity work.RAM_2K8 port map (I_MCKR => I_XCKR, I_EN => sl_RAM1, I_WR => sl_WRL, I_ADDR => slv_cpu_ad(11 downto 1), I_DATA => slv_cpu_do( 7 downto 0), O_DATA => slv_12B_data );
+		p_RAM_11A : entity work.RAM_2K8 port map (I_MCKR => I_XCKR, I_EN => sl_RAM0, I_WR => sl_WRH, I_ADDR => slv_cpu_ad(11 downto 1), I_DATA => slv_cpu_do(15 downto 8), O_DATA => slv_11A_data,
+			I_SS_CLK => I_SS_CLK, I_SS_EN => sl_SS_11A, I_SS_WE => I_SS_WE, I_SS_A => I_SS_A(10 downto 0), I_SS_D => I_SS_D, O_SS_Q => slv_SS_11A );
+		p_RAM_11B : entity work.RAM_2K8 port map (I_MCKR => I_XCKR, I_EN => sl_RAM0, I_WR => sl_WRL, I_ADDR => slv_cpu_ad(11 downto 1), I_DATA => slv_cpu_do( 7 downto 0), O_DATA => slv_11B_data,
+			I_SS_CLK => I_SS_CLK, I_SS_EN => sl_SS_11B, I_SS_WE => I_SS_WE, I_SS_A => I_SS_A(10 downto 0), I_SS_D => I_SS_D, O_SS_Q => slv_SS_11B );
+		p_RAM_12A : entity work.RAM_2K8 port map (I_MCKR => I_XCKR, I_EN => sl_RAM1, I_WR => sl_WRH, I_ADDR => slv_cpu_ad(11 downto 1), I_DATA => slv_cpu_do(15 downto 8), O_DATA => slv_12A_data,
+			I_SS_CLK => I_SS_CLK, I_SS_EN => sl_SS_12A, I_SS_WE => I_SS_WE, I_SS_A => I_SS_A(10 downto 0), I_SS_D => I_SS_D, O_SS_Q => slv_SS_12A );
+		p_RAM_12B : entity work.RAM_2K8 port map (I_MCKR => I_XCKR, I_EN => sl_RAM1, I_WR => sl_WRL, I_ADDR => slv_cpu_ad(11 downto 1), I_DATA => slv_cpu_do( 7 downto 0), O_DATA => slv_12B_data,
+			I_SS_CLK => I_SS_CLK, I_SS_EN => sl_SS_12B, I_SS_WE => I_SS_WE, I_SS_A => I_SS_A(10 downto 0), I_SS_D => I_SS_D, O_SS_Q => slv_SS_12B );
 --	end generate;
 
 	-- gate 14L, buffer 13C
@@ -527,7 +560,14 @@ begin
 		OEn => sl_EEP_OEn,
 		AD  => slv_cpu_ad( 9 downto 1),
 		DI  => slv_cpu_do( 7 downto 0),
-		DO  => slv_EEP_14A_G1
+		DO  => slv_EEP_14A_G1,
+
+		SS_CLK => I_SS_CLK,
+		SS_EN  => sl_SS_EEP_G1,
+		SS_WE  => I_SS_WE,
+		SS_A   => I_SS_A(8 downto 0),
+		SS_D   => I_SS_D,
+		SS_Q   => slv_SS_EEP_G1
 	);
 
 	p_EEP_14A_G2	: entity work.EEP_14A_G2
@@ -538,7 +578,14 @@ begin
 		OEn => sl_EEP_OEn,
 		AD  => slv_cpu_ad( 9 downto 1),
 		DI  => slv_cpu_do( 7 downto 0),
-		DO  => slv_EEP_14A_G2
+		DO  => slv_EEP_14A_G2,
+
+		SS_CLK => I_SS_CLK,
+		SS_EN  => sl_SS_EEP_G2,
+		SS_WE  => I_SS_WE,
+		SS_A   => I_SS_A(8 downto 0),
+		SS_D   => I_SS_D,
+		SS_Q   => slv_SS_EEP_G2
 	);
 
 	p_EEP_14A_V2	: entity work.EEP_14A_V2
@@ -549,7 +596,14 @@ begin
 		OEn => sl_EEP_OEn,
 		AD  => slv_cpu_ad( 9 downto 1),
 		DI  => slv_cpu_do( 7 downto 0),
-		DO  => slv_EEP_14A_V2
+		DO  => slv_EEP_14A_V2,
+
+		SS_CLK => I_SS_CLK,
+		SS_EN  => sl_SS_EEP_V2,
+		SS_WE  => I_SS_WE,
+		SS_A   => I_SS_A(8 downto 0),
+		SS_D   => I_SS_D,
+		SS_Q   => slv_SS_EEP_V2
 	);
 
 	slv_EEP_14A <=
@@ -557,6 +611,19 @@ begin
 		slv_EEP_14A_G2 when (I_SLAP_TYPE = 106) else
 		slv_EEP_14A_G1;
 		
+	-- save state bus decode, only the EEPROM of the running game is saved
+	sl_SS_WRAM   <= '1' when I_SS_A(15 downto 13) = "011" else '0';
+	sl_SS_11A    <= sl_SS_WRAM when I_SS_A(12 downto 11) = "00" else '0';
+	sl_SS_11B    <= sl_SS_WRAM when I_SS_A(12 downto 11) = "01" else '0';
+	sl_SS_12A    <= sl_SS_WRAM when I_SS_A(12 downto 11) = "10" else '0';
+	sl_SS_12B    <= sl_SS_WRAM when I_SS_A(12 downto 11) = "11" else '0';
+	sl_SS_EEP    <= '1' when I_SS_A(15 downto 9) = "1001100" else '0';
+	sl_SS_EEP_V2 <= sl_SS_EEP when (I_SLAP_TYPE = 118) else '0';
+	sl_SS_EEP_G2 <= sl_SS_EEP when (I_SLAP_TYPE = 106) else '0';
+	sl_SS_EEP_G1 <= sl_SS_EEP when (I_SLAP_TYPE /= 118) and (I_SLAP_TYPE /= 106) else '0';
+
+	O_SS_Q <= slv_SS_11A or slv_SS_11B or slv_SS_12A or slv_SS_12B or slv_SS_EEP_G1 or slv_SS_EEP_G2 or slv_SS_EEP_V2;
+
 	-- address bus and enable for externally located program ROMs, special case for slapstic
 	O_MP_EN <=
 		not (sl_ASn or sl_ROM);

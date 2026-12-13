@@ -53,7 +53,14 @@ entity VIDEO is
 		O_4R_ADDR			: out	std_logic_vector( 7 downto 0);
 		I_4R_DATA			: in 	std_logic_vector( 3 downto 0);
 		O_CP_ADDR			: out	std_logic_vector(13 downto 0);
-		I_CP_DATA			: in 	std_logic_vector( 7 downto 0)
+		I_CP_DATA			: in 	std_logic_vector( 7 downto 0);
+
+		-- save state bus, used only while the core clocks are stopped
+		I_SS_CLK				: in	std_logic := '0';
+		I_SS_A				: in	std_logic_vector(15 downto 0) := (others=>'0');
+		I_SS_WE				: in	std_logic := '0';
+		I_SS_D				: in	std_logic_vector( 7 downto 0) := (others=>'0');
+		O_SS_Q				: out	std_logic_vector( 7 downto 0)
 	);
 end VIDEO;
 
@@ -222,6 +229,16 @@ architecture RTL of VIDEO is
 	signal
 		slv_GP_DATA				: std_logic_vector(31 downto 0) := (others=>'0');
 
+
+	-- save state bus: video RAM at 0000-5FFF, colour RAM at 9000-97FF
+	signal
+		sl_SS_VRAM,
+		sl_SS_CRAM
+								: std_logic := '0';
+	signal
+		slv_SS_VRAM,
+		slv_SS_CRAM
+								: std_logic_vector( 7 downto 0) := (others=>'0');
 begin
 	O_I       <= sl_I;
 	O_R       <= sl_R;
@@ -280,8 +297,19 @@ begin
 		I_LDSn		=>	sl_9D12,
 		I_VRA		=>	slv_VRA,
 		I_VRD		=>	slv_VBD,
-		O_VRD		=>	slv_VRD
+		O_VRD		=>	slv_VRD,
+
+		I_SS_CLK	=>	I_SS_CLK,
+		I_SS_EN	=>	sl_SS_VRAM,
+		I_SS_WE	=>	I_SS_WE,
+		I_SS_A	=>	I_SS_A(14 downto 0),
+		I_SS_D	=>	I_SS_D,
+		O_SS_Q	=>	slv_SS_VRAM
 	);
+
+	sl_SS_VRAM <= '1' when I_SS_A(15) = '0' and I_SS_A(14 downto 13) /= "11" else '0';
+	sl_SS_CRAM <= '1' when I_SS_A(15 downto 11) = "10010" else '0';
+	O_SS_Q     <= slv_SS_VRAM or slv_SS_CRAM;
 
 	------------------------------------------
 	-- sheet 9 VRAM addr and data bus muxes --
@@ -848,7 +876,14 @@ begin
 		I_BR_Wn	=>	sl_BR_Wn,
 		I_CRA		=>	slv_CRA,
 		I_DB		=>	slv_VBD,
-		O_DB		=>	slv_CRAM
+		O_DB		=>	slv_CRAM,
+
+		I_SS_CLK	=>	I_SS_CLK,
+		I_SS_EN	=>	sl_SS_CRAM,
+		I_SS_WE	=>	I_SS_WE,
+		I_SS_A	=>	I_SS_A(10 downto 0),
+		I_SS_D	=>	I_SS_D,
+		O_SS_Q	=>	slv_SS_CRAM
 	);
 
 	-- 9N, 10N latch color palette output

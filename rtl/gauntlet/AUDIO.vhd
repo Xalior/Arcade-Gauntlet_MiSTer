@@ -44,7 +44,14 @@ entity AUDIO is
 		-- ROMs are external
 		O_AP_EN	 			: out std_logic;
 		O_AP_AD				: out	std_logic_vector(15 downto 0) := (others=>'1');
-		I_AP_DI				: in 	std_logic_vector( 7 downto 0)
+		I_AP_DI				: in 	std_logic_vector( 7 downto 0);
+
+		-- save state bus, used only while the core clocks are stopped
+		I_SS_CLK				: in	std_logic := '0';
+		I_SS_A				: in	std_logic_vector(15 downto 0) := (others=>'0');
+		I_SS_WE				: in	std_logic := '0';
+		I_SS_D				: in	std_logic_vector( 7 downto 0) := (others=>'0');
+		O_SS_Q				: out	std_logic_vector( 7 downto 0)
 	);
 end AUDIO;
 
@@ -169,6 +176,16 @@ architecture RTL of AUDIO is
 	signal
 		slv_SBA
 								: std_logic_vector(23 downto 0) := (others => '0');
+
+	-- save state bus: sound RAM at 8000-8FFF (16M, 16N)
+	signal
+		sl_SS_16M,
+		sl_SS_16N
+								: std_logic := '0';
+	signal
+		slv_SS_16M,
+		slv_SS_16N
+								: std_logic_vector( 7 downto 0) := (others => '0');
 begin
 	p_volmux : process
 	begin
@@ -252,8 +269,14 @@ begin
 		end if;
 	end process;
 
-	p_RAM_16N : entity work.RAM_2K8 port map (I_MCKR => sl_MCKF, I_EN => sl_RAM_16N_CS, I_WR => sl_SWR, I_ADDR => slv_SBA(10 downto 0), I_DATA => slv_SBDO, O_DATA => slv_16N_RAM_data );
-	p_RAM_16M : entity work.RAM_2K8 port map (I_MCKR => sl_MCKF, I_EN => sl_RAM_16M_CS, I_WR => sl_SWR, I_ADDR => slv_SBA(10 downto 0), I_DATA => slv_SBDO, O_DATA => slv_16M_RAM_data );
+	p_RAM_16N : entity work.RAM_2K8 port map (I_MCKR => sl_MCKF, I_EN => sl_RAM_16N_CS, I_WR => sl_SWR, I_ADDR => slv_SBA(10 downto 0), I_DATA => slv_SBDO, O_DATA => slv_16N_RAM_data,
+		I_SS_CLK => I_SS_CLK, I_SS_EN => sl_SS_16N, I_SS_WE => I_SS_WE, I_SS_A => I_SS_A(10 downto 0), I_SS_D => I_SS_D, O_SS_Q => slv_SS_16N );
+	p_RAM_16M : entity work.RAM_2K8 port map (I_MCKR => sl_MCKF, I_EN => sl_RAM_16M_CS, I_WR => sl_SWR, I_ADDR => slv_SBA(10 downto 0), I_DATA => slv_SBDO, O_DATA => slv_16M_RAM_data,
+		I_SS_CLK => I_SS_CLK, I_SS_EN => sl_SS_16M, I_SS_WE => I_SS_WE, I_SS_A => I_SS_A(10 downto 0), I_SS_D => I_SS_D, O_SS_Q => slv_SS_16M );
+
+	sl_SS_16M <= '1' when I_SS_A(15 downto 11) = "10000" else '0';
+	sl_SS_16N <= '1' when I_SS_A(15 downto 11) = "10001" else '0';
+	O_SS_Q    <= slv_SS_16M or slv_SS_16N;
 
 	sl_ROM_16S_CS	<= not sl_14L4;	-- @8000-FFFF
 	sl_ROM_16R_CS	<= not sl_13L5;	-- @4000-7FFF

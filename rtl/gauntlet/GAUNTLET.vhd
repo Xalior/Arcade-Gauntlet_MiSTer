@@ -80,7 +80,17 @@ entity FPGA_GAUNTLET is
 		-- Audio Program ROMs
 		O_AP_EN				: out	std_logic := '0';
 		O_AP_ADDR			: out	std_logic_vector(15 downto 0) := (others=>'0');
-		I_AP_DATA			: in 	std_logic_vector( 7 downto 0) := (others=>'0')
+		I_AP_DATA			: in 	std_logic_vector( 7 downto 0) := (others=>'0');
+
+		-- Save state bus, used only while I_CLK_14M and I_CLK_7M are stopped.
+		-- Byte addresses: 0000-5FFF video RAM, 6000-7FFF work RAM,
+		-- 8000-8FFF sound RAM, 9000-97FF colour RAM, 9800-99FF EEPROM.
+		-- Read data appears on O_SS_Q two I_SS_CLK edges after I_SS_A.
+		I_SS_CLK				: in	std_logic := '0';
+		I_SS_A				: in	std_logic_vector(15 downto 0) := (others=>'0');
+		I_SS_WE				: in	std_logic := '0';
+		I_SS_D				: in	std_logic_vector( 7 downto 0) := (others=>'0');
+		O_SS_Q				: out	std_logic_vector( 7 downto 0)
 	);
 end FPGA_GAUNTLET;
 
@@ -120,7 +130,14 @@ architecture RTL of FPGA_GAUNTLET is
 		slv_vdata,
 		slv_data
 								: std_logic_vector(15 downto 0) := (others=>'0');
+	signal
+		slv_SS_MAIN,
+		slv_SS_VIDEO,
+		slv_SS_AUDIO
+								: std_logic_vector( 7 downto 0) := (others=>'0');
 begin
+	O_SS_Q <= slv_SS_MAIN or slv_SS_VIDEO or slv_SS_AUDIO;
+
 	O_HBLANK <= sl_HBLANKn;
 	O_VBLANK <= sl_VBLANKn;
 
@@ -164,7 +181,13 @@ begin
 		-- external CPU ROMs
 		O_MP_EN				=> O_MP_EN,
 		O_MP_ADDR			=> O_MP_ADDR,
-		I_MP_DATA			=> I_MP_DATA
+		I_MP_DATA			=> I_MP_DATA,
+
+		I_SS_CLK				=> I_SS_CLK,
+		I_SS_A				=> I_SS_A,
+		I_SS_WE				=> I_SS_WE,
+		I_SS_D				=> I_SS_D,
+		O_SS_Q				=> slv_SS_MAIN
 	);
 
 	u_video : entity work.VIDEO
@@ -205,7 +228,13 @@ begin
 		O_4R_ADDR			=> O_4R_ADDR,
 		I_4R_DATA			=> I_4R_DATA,
 		O_CP_ADDR			=> O_CP_ADDR,
-		I_CP_DATA			=> I_CP_DATA
+		I_CP_DATA			=> I_CP_DATA,
+
+		I_SS_CLK				=> I_SS_CLK,
+		I_SS_A				=> I_SS_A,
+		I_SS_WE				=> I_SS_WE,
+		I_SS_D				=> I_SS_D,
+		O_SS_Q				=> slv_SS_VIDEO
 	);
 
 	u_audio : entity work.AUDIO
@@ -237,7 +266,13 @@ begin
 		-- external audio ROMs
 		O_AP_EN				=> O_AP_EN,
 		O_AP_AD				=> O_AP_ADDR,
-		I_AP_DI				=> I_AP_DATA
+		I_AP_DI				=> I_AP_DATA,
+
+		I_SS_CLK				=> I_SS_CLK,
+		I_SS_A				=> I_SS_A,
+		I_SS_WE				=> I_SS_WE,
+		I_SS_D				=> I_SS_D,
+		O_SS_Q				=> slv_SS_AUDIO
 	);
 
 end RTL;
