@@ -60,7 +60,14 @@ entity TMS5220 is
 		O_T11    : out std_logic;                    -- pin  7 Sync
 		O_IO     : out std_logic;                    -- pin  9 Serial Data Out
 		O_PRMOUT : out std_logic;                    -- pin 10 Test use only
-		O_SPKR   : out signed(13 downto 0)           -- pin  8 Audio Output
+		O_SPKR   : out signed(13 downto 0);          -- pin  8 Audio Output
+
+		-- save state: SS_Q is the state that reaches O_SPKR and O_RDYn, and
+		-- while SS_LOAD is high each of those registers takes its value from
+		-- SS_D on every I_OSC edge, whatever I_ENA is
+		SS_LOAD  : in  std_logic := '0';
+		SS_D     : in  std_logic_vector(775 downto 0) := (others=>'0');
+		SS_Q     : out std_logic_vector(775 downto 0)
 	);
 end entity;
 
@@ -228,6 +235,103 @@ architecture RTL of TMS5220 is
 		m_FIFO
 								: std_logic_vector(127 downto 0) := (others=>'0');
 begin
+	-- save state layout
+	SS_Q(  1 downto   0) <= phictr;
+	SS_Q(  6 downto   2) <= std_logic_vector(to_unsigned(m_T, 5));
+	SS_Q(  7) <= m_cycA;
+	SS_Q(  8) <= m_cycB;
+	SS_Q( 12 downto   9) <= std_logic_vector(to_unsigned(m_PC, 4));
+	SS_Q( 15 downto  13) <= std_logic_vector(to_unsigned(m_IC, 3));
+	SS_Q( 16) <= m_io_ready;
+	SS_Q( 17) <= m_buffer_low_last;
+	SS_Q( 18) <= m_RST_cmd;
+	SS_Q( 19) <= m_SXT_cmd;
+	SS_Q( 32 downto  20) <= m_RNG;
+	SS_Q( 33) <= m_pitch_zero;
+	SS_Q( 42 downto  34) <= std_logic_vector(to_unsigned(m_pitch_count, 9));
+	SS_Q( 56 downto  43) <= std_logic_vector(to_signed(m_excitation_data, 14));
+	SS_Q( 57) <= m_SPEN;
+	SS_Q( 58) <= m_OLDE;
+	SS_Q( 59) <= m_OLDP;
+	SS_Q( 60) <= m_TALK;
+	SS_Q( 61) <= m_TALKD;
+	SS_Q( 62) <= m_TALKD_last;
+	SS_Q( 63) <= m_DDIS;
+	SS_Q( 77 downto  64) <= std_logic_vector(to_signed(m_current_energy, 14));
+	SS_Q( 91 downto  78) <= std_logic_vector(to_signed(m_current_pitch, 14));
+	SS_Q(101 downto  92) <= std_logic_vector(to_signed(m_current_k(0), 10));
+	SS_Q(111 downto 102) <= std_logic_vector(to_signed(m_current_k(1), 10));
+	SS_Q(121 downto 112) <= std_logic_vector(to_signed(m_current_k(2), 10));
+	SS_Q(131 downto 122) <= std_logic_vector(to_signed(m_current_k(3), 10));
+	SS_Q(141 downto 132) <= std_logic_vector(to_signed(m_current_k(4), 10));
+	SS_Q(151 downto 142) <= std_logic_vector(to_signed(m_current_k(5), 10));
+	SS_Q(161 downto 152) <= std_logic_vector(to_signed(m_current_k(6), 10));
+	SS_Q(171 downto 162) <= std_logic_vector(to_signed(m_current_k(7), 10));
+	SS_Q(181 downto 172) <= std_logic_vector(to_signed(m_current_k(8), 10));
+	SS_Q(191 downto 182) <= std_logic_vector(to_signed(m_current_k(9), 10));
+	SS_Q(205 downto 192) <= std_logic_vector(to_signed(m_previous_energy, 14));
+	SS_Q(219 downto 206) <= std_logic_vector(to_signed(this_sample, 14));
+	SS_Q(232 downto 220) <= std_logic_vector(to_signed(m_u(0), 13));
+	SS_Q(245 downto 233) <= std_logic_vector(to_signed(m_u(1), 13));
+	SS_Q(258 downto 246) <= std_logic_vector(to_signed(m_u(2), 13));
+	SS_Q(271 downto 259) <= std_logic_vector(to_signed(m_u(3), 13));
+	SS_Q(284 downto 272) <= std_logic_vector(to_signed(m_u(4), 13));
+	SS_Q(297 downto 285) <= std_logic_vector(to_signed(m_u(5), 13));
+	SS_Q(310 downto 298) <= std_logic_vector(to_signed(m_u(6), 13));
+	SS_Q(323 downto 311) <= std_logic_vector(to_signed(m_u(7), 13));
+	SS_Q(336 downto 324) <= std_logic_vector(to_signed(m_u(8), 13));
+	SS_Q(349 downto 337) <= std_logic_vector(to_signed(m_u(9), 13));
+	SS_Q(362 downto 350) <= std_logic_vector(to_signed(m_u(10), 13));
+	SS_Q(375 downto 363) <= std_logic_vector(to_signed(m_x(0), 13));
+	SS_Q(388 downto 376) <= std_logic_vector(to_signed(m_x(1), 13));
+	SS_Q(401 downto 389) <= std_logic_vector(to_signed(m_x(2), 13));
+	SS_Q(414 downto 402) <= std_logic_vector(to_signed(m_x(3), 13));
+	SS_Q(427 downto 415) <= std_logic_vector(to_signed(m_x(4), 13));
+	SS_Q(440 downto 428) <= std_logic_vector(to_signed(m_x(5), 13));
+	SS_Q(453 downto 441) <= std_logic_vector(to_signed(m_x(6), 13));
+	SS_Q(466 downto 454) <= std_logic_vector(to_signed(m_x(7), 13));
+	SS_Q(479 downto 467) <= std_logic_vector(to_signed(m_x(8), 13));
+	SS_Q(492 downto 480) <= std_logic_vector(to_signed(m_x(9), 13));
+	SS_Q(493) <= m_inhibit;
+	SS_Q(494) <= m_zpar;
+	SS_Q(495) <= m_uv_zpar;
+	SS_Q(496) <= m_WSn_last;
+	SS_Q(497) <= m_UF;
+	SS_Q(505 downto 498) <= std_logic_vector(to_unsigned(m_FIFO_ptr, 8));
+	SS_Q(633 downto 506) <= m_FIFO;
+	SS_Q(641 downto 634) <= m_WR_reg;
+	SS_Q(642) <= m_WR_pending;
+	SS_Q(646 downto 643) <= std_logic_vector(to_unsigned(m_new_frame_energy_idx, 4));
+	SS_Q(653 downto 647) <= std_logic_vector(to_unsigned(m_new_frame_pitch_idx, 7));
+	SS_Q(658 downto 654) <= std_logic_vector(to_unsigned(m_new_frame_k_idx(0), 5));
+	SS_Q(663 downto 659) <= std_logic_vector(to_unsigned(m_new_frame_k_idx(1), 5));
+	SS_Q(668 downto 664) <= std_logic_vector(to_unsigned(m_new_frame_k_idx(2), 5));
+	SS_Q(673 downto 669) <= std_logic_vector(to_unsigned(m_new_frame_k_idx(3), 5));
+	SS_Q(678 downto 674) <= std_logic_vector(to_unsigned(m_new_frame_k_idx(4), 5));
+	SS_Q(683 downto 679) <= std_logic_vector(to_unsigned(m_new_frame_k_idx(5), 5));
+	SS_Q(688 downto 684) <= std_logic_vector(to_unsigned(m_new_frame_k_idx(6), 5));
+	SS_Q(693 downto 689) <= std_logic_vector(to_unsigned(m_new_frame_k_idx(7), 5));
+	SS_Q(698 downto 694) <= std_logic_vector(to_unsigned(m_new_frame_k_idx(8), 5));
+	SS_Q(703 downto 699) <= std_logic_vector(to_unsigned(m_new_frame_k_idx(9), 5));
+	SS_Q(707 downto 704) <= std_logic_vector(to_unsigned(tmp_new_frame_energy_idx, 4));
+	SS_Q(714 downto 708) <= std_logic_vector(to_unsigned(tmp_new_frame_pitch_idx, 7));
+	SS_Q(719 downto 715) <= std_logic_vector(to_unsigned(tmp_new_frame_k_idx(0), 5));
+	SS_Q(724 downto 720) <= std_logic_vector(to_unsigned(tmp_new_frame_k_idx(1), 5));
+	SS_Q(729 downto 725) <= std_logic_vector(to_unsigned(tmp_new_frame_k_idx(2), 5));
+	SS_Q(734 downto 730) <= std_logic_vector(to_unsigned(tmp_new_frame_k_idx(3), 5));
+	SS_Q(739 downto 735) <= std_logic_vector(to_unsigned(tmp_new_frame_k_idx(4), 5));
+	SS_Q(744 downto 740) <= std_logic_vector(to_unsigned(tmp_new_frame_k_idx(5), 5));
+	SS_Q(749 downto 745) <= std_logic_vector(to_unsigned(tmp_new_frame_k_idx(6), 5));
+	SS_Q(754 downto 750) <= std_logic_vector(to_unsigned(tmp_new_frame_k_idx(7), 5));
+	SS_Q(759 downto 755) <= std_logic_vector(to_unsigned(tmp_new_frame_k_idx(8), 5));
+	SS_Q(764 downto 760) <= std_logic_vector(to_unsigned(tmp_new_frame_k_idx(9), 5));
+	SS_Q(765) <= m_new_frame_voiced;
+	SS_Q(766) <= m_new_frame_unvoiced;
+	SS_Q(767) <= m_new_frame_repeat;
+	SS_Q(768) <= m_new_frame_zero;
+	SS_Q(769) <= m_new_frame_stop;
+	SS_Q(775 downto 770) <= (others=>'0');
+
 	m_CLK    <= I_OSC;
 	m_ENA    <= I_ENA;
 	m_WSn    <= I_WSn;
@@ -294,6 +398,14 @@ begin
 
 				end if;
 			end if;
+			if SS_LOAD = '1' then
+				phictr <= SS_D(  1 downto   0);
+				m_T <= to_integer(unsigned(SS_D(  6 downto   2)));
+				m_cycA <= SS_D(  7);
+				m_cycB <= SS_D(  8);
+				m_PC <= to_integer(unsigned(SS_D( 12 downto   9)));
+				m_IC <= to_integer(unsigned(SS_D( 15 downto  13)));
+			end if;
 		end if;
 	end process;
 
@@ -339,6 +451,9 @@ begin
 				m_io_ready <= '1';
 			end if;
 		end if;
+		if SS_LOAD = '1' then
+			m_io_ready <= SS_D( 16);
+		end if;
 	end process;
 
 	-- read byte flag
@@ -372,6 +487,9 @@ begin
 				m_irq_pin   <= '0';
 			end if;
 		end if;
+		if SS_LOAD = '1' then
+			m_buffer_low_last <= SS_D( 17);
+		end if;
 	end process;
 
 	-- 13 bit LSFR PRNG, taps 12,3,2,0
@@ -388,6 +506,9 @@ begin
 			elsif (phictr = "11") and (m_TALKD = '1') then
 				m_RNG <= m_RNG(11 downto 0) & (m_RNG(12) xor m_RNG(3) xor m_RNG(2) xor m_RNG(0));
 			end if;
+		end if;
+		if SS_LOAD = '1' then
+			m_RNG <= SS_D( 32 downto  20);
 		end if;
 	end process;
 
@@ -412,6 +533,10 @@ begin
 					end if;
 				end if;
 			end if;
+		end if;
+		if SS_LOAD = '1' then
+			m_pitch_zero <= SS_D( 33);
+			m_pitch_count <= to_integer(unsigned(SS_D( 42 downto  34)));
 		end if;
 	end process;
 
@@ -458,6 +583,9 @@ begin
 				end if;
 			end if;
 		end if;
+		if SS_LOAD = '1' then
+			m_excitation_data <= to_integer(signed(SS_D( 56 downto  43)));
+		end if;
 	end process;
 
 	-- enable speech when enough data in FIFO
@@ -473,6 +601,9 @@ begin
 			elsif (m_buffer_low_last = '1') and (m_buffer_low = '0') and (m_SPEN = '0') then
 				m_SPEN <= '1';
 			end if;
+		end if;
+		if SS_LOAD = '1' then
+			m_SPEN <= SS_D( 57);
 		end if;
 	end process;
 
@@ -499,6 +630,10 @@ begin
 				end if;
 			end if;
 		end if;
+		if SS_LOAD = '1' then
+			m_OLDE <= SS_D( 58);
+			m_OLDP <= SS_D( 59);
+		end if;
 	end process;
 
 	-- enables or disables speech processing
@@ -521,6 +656,10 @@ begin
 			elsif (m_IC = 0) and (m_PC = 12) and (m_SPEN = '0') then
 					m_TALK <= '0';
 			end if;
+		end if;
+		if SS_LOAD = '1' then
+			m_TALK <= SS_D( 60);
+			m_TALKD <= SS_D( 61);
 		end if;
 	end process;
 
@@ -567,6 +706,20 @@ begin
 					when others => null;
 				end case;
 			end if;
+		end if;
+		if SS_LOAD = '1' then
+			m_current_energy <= to_integer(signed(SS_D( 77 downto  64)));
+			m_current_pitch <= to_integer(signed(SS_D( 91 downto  78)));
+			m_current_k(0) <= to_integer(signed(SS_D(101 downto  92)));
+			m_current_k(1) <= to_integer(signed(SS_D(111 downto 102)));
+			m_current_k(2) <= to_integer(signed(SS_D(121 downto 112)));
+			m_current_k(3) <= to_integer(signed(SS_D(131 downto 122)));
+			m_current_k(4) <= to_integer(signed(SS_D(141 downto 132)));
+			m_current_k(5) <= to_integer(signed(SS_D(151 downto 142)));
+			m_current_k(6) <= to_integer(signed(SS_D(161 downto 152)));
+			m_current_k(7) <= to_integer(signed(SS_D(171 downto 162)));
+			m_current_k(8) <= to_integer(signed(SS_D(181 downto 172)));
+			m_current_k(9) <= to_integer(signed(SS_D(191 downto 182)));
 		end if;
 	end process;
 
@@ -621,6 +774,31 @@ begin
 				end case;
 			end if;
 		end if;
+		if SS_LOAD = '1' then
+			m_previous_energy <= to_integer(signed(SS_D(205 downto 192)));
+			this_sample <= to_integer(signed(SS_D(219 downto 206)));
+			m_u(0) <= to_integer(signed(SS_D(232 downto 220)));
+			m_u(1) <= to_integer(signed(SS_D(245 downto 233)));
+			m_u(2) <= to_integer(signed(SS_D(258 downto 246)));
+			m_u(3) <= to_integer(signed(SS_D(271 downto 259)));
+			m_u(4) <= to_integer(signed(SS_D(284 downto 272)));
+			m_u(5) <= to_integer(signed(SS_D(297 downto 285)));
+			m_u(6) <= to_integer(signed(SS_D(310 downto 298)));
+			m_u(7) <= to_integer(signed(SS_D(323 downto 311)));
+			m_u(8) <= to_integer(signed(SS_D(336 downto 324)));
+			m_u(9) <= to_integer(signed(SS_D(349 downto 337)));
+			m_u(10) <= to_integer(signed(SS_D(362 downto 350)));
+			m_x(0) <= to_integer(signed(SS_D(375 downto 363)));
+			m_x(1) <= to_integer(signed(SS_D(388 downto 376)));
+			m_x(2) <= to_integer(signed(SS_D(401 downto 389)));
+			m_x(3) <= to_integer(signed(SS_D(414 downto 402)));
+			m_x(4) <= to_integer(signed(SS_D(427 downto 415)));
+			m_x(5) <= to_integer(signed(SS_D(440 downto 428)));
+			m_x(6) <= to_integer(signed(SS_D(453 downto 441)));
+			m_x(7) <= to_integer(signed(SS_D(466 downto 454)));
+			m_x(8) <= to_integer(signed(SS_D(479 downto 467)));
+			m_x(9) <= to_integer(signed(SS_D(492 downto 480)));
+		end if;
 	end process;
 
 	-- command processing
@@ -652,6 +830,10 @@ begin
 				end if;
 			end if;
 		end if;
+		if SS_LOAD = '1' then
+			m_RST_cmd <= SS_D( 18);
+			m_SXT_cmd <= SS_D( 19);
+		end if;
 	end process;
 
 	-- Decode Disable when set, the chip is in Speak External mode
@@ -665,6 +847,10 @@ begin
 			elsif (m_SXT_cmd  = '1') then
 				m_DDIS <= '1'; -- set when Speak External command
 			end if;
+		end if;
+		if SS_LOAD = '1' then
+			m_TALKD_last <= SS_D( 62);
+			m_DDIS <= SS_D( 63);
 		end if;
 	end process;
 
@@ -688,6 +874,9 @@ begin
 				end if;
 			end if;
 		end if;
+		if SS_LOAD = '1' then
+			m_inhibit <= SS_D(493);
+		end if;
 	end process;
 
 	-- parameter zeroing controls
@@ -709,6 +898,10 @@ begin
 					m_uv_zpar <= '0';
 				end if;
 			end if;
+		end if;
+		if SS_LOAD = '1' then
+			m_zpar <= SS_D(494);
+			m_uv_zpar <= SS_D(495);
 		end if;
 	end process;
 
@@ -904,6 +1097,43 @@ begin
 				m_FIFO(m_FIFO_ptr - 1 downto m_FIFO_ptr - 8) <= m_WR_reg;
 				m_FIFO_ptr <= m_FIFO_ptr - 8; -- update counter of empty bits in FIFO
 			end if;
+		end if;
+		if SS_LOAD = '1' then
+			m_WSn_last <= SS_D(496);
+			m_UF <= SS_D(497);
+			m_FIFO_ptr <= to_integer(unsigned(SS_D(505 downto 498)));
+			m_FIFO <= SS_D(633 downto 506);
+			m_WR_reg <= SS_D(641 downto 634);
+			m_WR_pending <= SS_D(642);
+			m_new_frame_energy_idx <= to_integer(unsigned(SS_D(646 downto 643)));
+			m_new_frame_pitch_idx <= to_integer(unsigned(SS_D(653 downto 647)));
+			m_new_frame_k_idx(0) <= to_integer(unsigned(SS_D(658 downto 654)));
+			m_new_frame_k_idx(1) <= to_integer(unsigned(SS_D(663 downto 659)));
+			m_new_frame_k_idx(2) <= to_integer(unsigned(SS_D(668 downto 664)));
+			m_new_frame_k_idx(3) <= to_integer(unsigned(SS_D(673 downto 669)));
+			m_new_frame_k_idx(4) <= to_integer(unsigned(SS_D(678 downto 674)));
+			m_new_frame_k_idx(5) <= to_integer(unsigned(SS_D(683 downto 679)));
+			m_new_frame_k_idx(6) <= to_integer(unsigned(SS_D(688 downto 684)));
+			m_new_frame_k_idx(7) <= to_integer(unsigned(SS_D(693 downto 689)));
+			m_new_frame_k_idx(8) <= to_integer(unsigned(SS_D(698 downto 694)));
+			m_new_frame_k_idx(9) <= to_integer(unsigned(SS_D(703 downto 699)));
+			tmp_new_frame_energy_idx <= to_integer(unsigned(SS_D(707 downto 704)));
+			tmp_new_frame_pitch_idx <= to_integer(unsigned(SS_D(714 downto 708)));
+			tmp_new_frame_k_idx(0) <= to_integer(unsigned(SS_D(719 downto 715)));
+			tmp_new_frame_k_idx(1) <= to_integer(unsigned(SS_D(724 downto 720)));
+			tmp_new_frame_k_idx(2) <= to_integer(unsigned(SS_D(729 downto 725)));
+			tmp_new_frame_k_idx(3) <= to_integer(unsigned(SS_D(734 downto 730)));
+			tmp_new_frame_k_idx(4) <= to_integer(unsigned(SS_D(739 downto 735)));
+			tmp_new_frame_k_idx(5) <= to_integer(unsigned(SS_D(744 downto 740)));
+			tmp_new_frame_k_idx(6) <= to_integer(unsigned(SS_D(749 downto 745)));
+			tmp_new_frame_k_idx(7) <= to_integer(unsigned(SS_D(754 downto 750)));
+			tmp_new_frame_k_idx(8) <= to_integer(unsigned(SS_D(759 downto 755)));
+			tmp_new_frame_k_idx(9) <= to_integer(unsigned(SS_D(764 downto 760)));
+			m_new_frame_voiced <= SS_D(765);
+			m_new_frame_unvoiced <= SS_D(766);
+			m_new_frame_repeat <= SS_D(767);
+			m_new_frame_zero <= SS_D(768);
+			m_new_frame_stop <= SS_D(769);
 		end if;
 	end process;
 end architecture;

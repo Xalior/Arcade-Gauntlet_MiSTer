@@ -54,33 +54,13 @@ entity AUDIO is
 		O_SS_Q				: out	std_logic_vector( 7 downto 0);
 		-- registers take their saved values while high (see SAVESTATE.vhd);
 		-- the sound CPU bus strobes are held off meanwhile
-		I_SS_LOAD			: in	std_logic := '0'
+		I_SS_LOAD			: in	std_logic := '0';
+		-- the YM2151 replay needs more game clock cycles with I_SS_LOAD high
+		O_SS_BUSY			: out	std_logic
 	);
 end AUDIO;
 
 architecture RTL of AUDIO is
-	component jt51
-	port (
-		rst		:	 in std_logic;
-		clk		:	 in std_logic;
-		cen		:	 in std_logic;
-		cen_p1	:	 in std_logic;
-		cs_n		:	 in std_logic;
-		wr_n		:	 in std_logic;
-		a0			:	 in std_logic;
-		din		:	 in std_logic_vector(7 downto 0);
-		dout		:	 out std_logic_vector(7 downto 0);
-		ct1		:	 out std_logic;
-		ct2		:	 out std_logic;
-		irq_n		:	 out std_logic;
-		sample	:	 out std_logic;
-		left		:	 out std_logic_vector(15 downto 0);
-		right		:	 out std_logic_vector(15 downto 0);
-		xleft		:	 out signed(15 downto 0);
-		xright	:	 out signed(15 downto 0)
-	);
-	end component;
-
 	signal
 		sl_COINn,
 		sl_MIXn,
@@ -189,10 +169,14 @@ architecture RTL of AUDIO is
 		slv_SS_16M,
 		slv_SS_16N,
 		slv_SS_REGS,
-		slv_SS_T65
+		slv_SS_T65,
+		slv_SS_TMS,
+		slv_SS_POK,
+		slv_SS_YM
 								: std_logic_vector( 7 downto 0) := (others => '0');
 
-	-- save state registers at A300-A305, 6502 registers at A400-A414
+	-- save state registers at A300-A305, 6502 registers at A400-A414,
+	-- TMS5220 at A500-A560, POKEY at A600-A623, YM2151 shadow at A700-A806
 	signal
 		sl_CCTR1n,
 		sl_CCTR2n
@@ -203,6 +187,12 @@ architecture RTL of AUDIO is
 	signal
 		slv_SS_T65_CUR,
 		slv_SS_T65_LD		: std_logic_vector(167 downto 0) := (others => '0');
+	signal
+		slv_SS_TMS_CUR,
+		slv_SS_TMS_LD		: std_logic_vector(775 downto 0) := (others => '0');
+	signal
+		slv_SS_POK_CUR,
+		slv_SS_POK_LD		: std_logic_vector(287 downto 0) := (others => '0');
 begin
 	p_volmux : process
 	begin
@@ -304,7 +294,7 @@ begin
 
 	sl_SS_16M <= '1' when I_SS_A(15 downto 11) = "10000" else '0';
 	sl_SS_16N <= '1' when I_SS_A(15 downto 11) = "10001" else '0';
-	O_SS_Q    <= slv_SS_16M or slv_SS_16N or slv_SS_REGS or slv_SS_T65;
+	O_SS_Q    <= slv_SS_16M or slv_SS_16N or slv_SS_REGS or slv_SS_T65 or slv_SS_TMS or slv_SS_POK or slv_SS_YM;
 
 	slv_SS_CUR <=
 		"00000" & slv_YM_vol &
@@ -328,6 +318,22 @@ begin
 		I_SS_CLK => I_SS_CLK, I_SS_A => I_SS_A, I_SS_WE => I_SS_WE, I_SS_D => I_SS_D, O_SS_Q => slv_SS_T65,
 		I_CUR    => slv_SS_T65_CUR,
 		O_SAVED  => slv_SS_T65_LD
+	);
+
+	u_ss_tms : entity work.SS_REGS
+	generic map (BASE => 16#A500#, BYTES => 97)
+	port map (
+		I_SS_CLK => I_SS_CLK, I_SS_A => I_SS_A, I_SS_WE => I_SS_WE, I_SS_D => I_SS_D, O_SS_Q => slv_SS_TMS,
+		I_CUR    => slv_SS_TMS_CUR,
+		O_SAVED  => slv_SS_TMS_LD
+	);
+
+	u_ss_pok : entity work.SS_REGS
+	generic map (BASE => 16#A600#, BYTES => 36)
+	port map (
+		I_SS_CLK => I_SS_CLK, I_SS_A => I_SS_A, I_SS_WE => I_SS_WE, I_SS_D => I_SS_D, O_SS_Q => slv_SS_POK,
+		I_CUR    => slv_SS_POK_CUR,
+		O_SAVED  => slv_SS_POK_LD
 	);
 
 	sl_ROM_16S_CS	<= not sl_14L4;	-- @8000-FFFF
@@ -495,34 +501,31 @@ begin
 	sl_YAMRES <= not sl_YAMRESn;
 	sl_2H <= I_1H and I_2H;
 
-	-- YM2151 sound
-	u_15R : jt51
+	-- YM2151 sound, with its save state layer
+	u_15R : entity work.JT51_SS
+	generic map (BASE_RAM => 16#A700#, BASE_REG => 16#A800#)
 	port map(
-		-- inputs
-		rst		=> sl_YAMRES,	-- active high reset
-		clk		=> I_MCKR,
-		cen		=> I_1H,
-		cen_p1	=> sl_2H,
-		a0			=> slv_SBA(0),
-		wr_n		=> sl_SWRn,
-		cs_n		=> sl_MUSICn,
-		din		=> slv_SBDO,
+		I_MCKR		=> I_MCKR,
+		I_RST			=> sl_YAMRES,	-- active high reset
+		I_CEN			=> I_1H,
+		I_CEN_P1		=> sl_2H,
+		I_CSn			=> sl_MUSICn,
+		I_WRn			=> sl_SWRn,
+		I_A0			=> slv_SBA(0),
+		I_DIN			=> slv_SBDO,
+		O_DOUT		=> slv_YM_data,
 
-		-- outputs
-		dout		=> slv_YM_data,
-		irq_n		=> open,
+		-- full resolution outputs
+		O_XLEFT		=> s_YML_out,
+		O_XRIGHT		=> s_YMR_out,
 
-		ct1		=> open,
-		ct2		=> open,
-
-		--	 Low resolution outputs (same as real chip)
-		sample	=> open,	-- marks new output sample
-		left		=> open,	-- std_logic_vector(15 downto 0)
-		right		=> open,	-- std_logic_vector(15 downto 0)
-
-		--	 Full resolution outputs
-		xleft		=> s_YML_out,	-- std_logic_vector(15 downto 0)
-		xright	=> s_YMR_out	-- std_logic_vector(15 downto 0)
+		I_SS_CLK		=> I_SS_CLK,
+		I_SS_A		=> I_SS_A,
+		I_SS_WE		=> I_SS_WE,
+		I_SS_D		=> I_SS_D,
+		O_SS_Q		=> slv_SS_YM,
+		I_SS_LOAD	=> I_SS_LOAD,
+		O_SS_BUSY	=> O_SS_BUSY
 	);
 
 --	-- YM3012 DAC - not used becase YM2151 core outputs parallel sound data
@@ -553,7 +556,11 @@ begin
 
 		PIN       		=> x"00",
 		ENA       		=> sl_CPU_ena,
-		CLK       		=> I_MCKR
+		CLK       		=> I_MCKR,
+
+		SS_LOAD			=> I_SS_LOAD,
+		SS_D				=> slv_SS_POK_LD,
+		SS_Q				=> slv_SS_POK_CUR
 	);
 
 	-- TMS5220 Voice Synthesis
@@ -580,7 +587,11 @@ begin
 		O_T11			=> open,
 		O_IO			=> open,
 		O_PRMOUT		=> open,
-		O_SPKR		=> s_TMS_out
+		O_SPKR		=> s_TMS_out,
+
+		SS_LOAD		=> I_SS_LOAD,
+		SS_D			=> slv_SS_TMS_LD,
+		SS_Q			=> slv_SS_TMS_CUR
 	);
 
 	-------------

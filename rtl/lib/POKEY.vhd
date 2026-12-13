@@ -60,7 +60,13 @@ port (
 	--
 	PIN       : in  std_logic_vector(7 downto 0);
 	ENA       : in  std_logic;
-	CLK       : in  std_logic  -- note 6 Mhz
+	CLK       : in  std_logic; -- note 6 Mhz
+
+	-- save state: SS_Q is the register state, and while SS_LOAD is high every
+	-- register in it takes its value from SS_D on each CLK edge, whatever ENA is
+	SS_LOAD   : in  std_logic := '0';
+	SS_D      : in  std_logic_vector(287 downto 0) := (others => '0');
+	SS_Q      : out std_logic_vector(287 downto 0)
 );
 end;
 
@@ -124,7 +130,55 @@ architecture RTL of POKEY is
 	signal poly_sel_hp_t1       : std_logic_vector(4 downto 1);
 	signal poly_sel_hp_reg      : std_logic_vector(4 downto 1);
 	signal tone_gen_final       : std_logic_vector(4 downto 1) := (others => '0');
+	signal audio_out_i          : signed(5 downto 0) := (others => '0');
 begin
+	-- save state layout
+	SS_Q(  7 downto   0) <= audf(1);
+	SS_Q( 15 downto   8) <= audf(2);
+	SS_Q( 23 downto  16) <= audf(3);
+	SS_Q( 31 downto  24) <= audf(4);
+	SS_Q( 39 downto  32) <= audc(1);
+	SS_Q( 47 downto  40) <= audc(2);
+	SS_Q( 55 downto  48) <= audc(3);
+	SS_Q( 63 downto  56) <= audc(4);
+	SS_Q( 71 downto  64) <= audctl;
+	SS_Q( 74 downto  72) <= skctls(2 downto 0);
+	SS_Q( 75) <= potgo;
+	SS_Q( 80 downto  76) <= cnt_64k;
+	SS_Q( 81) <= ena_64k;
+	SS_Q( 88 downto  82) <= cnt_15k;
+	SS_Q( 89) <= ena_15k;
+	SS_Q( 93 downto  90) <= poly4;
+	SS_Q( 98 downto  94) <= poly5;
+	SS_Q(107 downto  99) <= poly9;
+	SS_Q(124 downto 108) <= poly17;
+	SS_Q(128 downto 125) <= tone_gen_div;
+	SS_Q(136 downto 129) <= tone_gen_cnt(1);
+	SS_Q(144 downto 137) <= tone_gen_cnt(2);
+	SS_Q(152 downto 145) <= tone_gen_cnt(3);
+	SS_Q(160 downto 153) <= tone_gen_cnt(4);
+	SS_Q(168 downto 161) <= tone_gen_zero_t(1);
+	SS_Q(176 downto 169) <= tone_gen_zero_t(2);
+	SS_Q(184 downto 177) <= tone_gen_zero_t(3);
+	SS_Q(192 downto 185) <= tone_gen_zero_t(4);
+	SS_Q(196 downto 193) <= chan_done_load;
+	SS_Q(198 downto 197) <= poly_sel_hp_reg(2 downto 1);
+	SS_Q(202 downto 199) <= poly_sel_hp_t1;
+	SS_Q(206 downto 203) <= tone_gen_final;
+	SS_Q(212 downto 207) <= std_logic_vector(audio_out_i);
+	SS_Q(220 downto 213) <= pot_cnt;
+	SS_Q(221) <= pot_fin;
+	SS_Q(229 downto 222) <= pot_val(0);
+	SS_Q(237 downto 230) <= pot_val(1);
+	SS_Q(245 downto 238) <= pot_val(2);
+	SS_Q(253 downto 246) <= pot_val(3);
+	SS_Q(261 downto 254) <= pot_val(4);
+	SS_Q(269 downto 262) <= pot_val(5);
+	SS_Q(277 downto 270) <= pot_val(6);
+	SS_Q(285 downto 278) <= pot_val(7);
+	SS_Q(287 downto 286) <= (others => '0');
+
+	AUDIO_OUT <= audio_out_i;
 
 	p_we : process(RW_L, CS_L, CS, ENA)
 	begin
@@ -163,6 +217,12 @@ begin
 				cnt_15k <= cnt_15k - "1";
 			end if;
 		end if;
+		if SS_LOAD = '1' then
+			cnt_64k <= SS_D( 80 downto  76);
+			ena_64k <= SS_D( 81);
+			cnt_15k <= SS_D( 88 downto  82);
+			ena_15k <= SS_D( 89);
+		end if;
 	end process;
 
 	p_ena_64k_15k : process(ena_64k, ena_15k, audctl)
@@ -192,6 +252,12 @@ begin
 			if (poly17 = "00000000000000000") then poly17_zero := '1'; end if;
 			poly17 <= poly17(15 downto 0) & (poly17(16) xor poly17(2) xor poly17_zero);
 
+		end if;
+		if SS_LOAD = '1' then
+			poly4 <= SS_D( 93 downto  90);
+			poly5 <= SS_D( 98 downto  94);
+			poly9 <= SS_D(107 downto  99);
+			poly17 <= SS_D(124 downto 108);
 		end if;
 	end process;
 
@@ -246,6 +312,19 @@ begin
 			end case;
 		end if;
 		--end if;
+		if SS_LOAD = '1' then
+			audf(1) <= SS_D(  7 downto   0);
+			audf(2) <= SS_D( 15 downto   8);
+			audf(3) <= SS_D( 23 downto  16);
+			audf(4) <= SS_D( 31 downto  24);
+			audc(1) <= SS_D( 39 downto  32);
+			audc(2) <= SS_D( 47 downto  40);
+			audc(3) <= SS_D( 55 downto  48);
+			audc(4) <= SS_D( 63 downto  56);
+			audctl <= SS_D( 71 downto  64);
+			skctls(2 downto 0) <= SS_D( 74 downto  72);
+			potgo <= SS_D( 75);
+		end if;
 	end process;
 
 	p_reset : process(skctls)
@@ -292,6 +371,9 @@ begin
 		elsif ((ena_15k = '1') or (skctls(2) = '1')) and (ENA = '1') then -- fast scan mode
 			pot_cnt <= pot_cnt + "1";
 		end if;
+		if SS_LOAD = '1' then
+			pot_cnt <= SS_D(220 downto 213);
+		end if;
 	end process;
 
 	p_pot_comp : process
@@ -306,6 +388,9 @@ begin
 				pot_fin <= '1';
 			end if;
 		end if;
+		if SS_LOAD = '1' then
+			pot_fin <= SS_D(221);
+		end if;
 	end process;
 
 	p_pot_val : process
@@ -317,6 +402,16 @@ begin
 				pot_val(i) <= pot_cnt;
 			end if;
 		end loop;
+		if SS_LOAD = '1' then
+			pot_val(0) <= SS_D(229 downto 222);
+			pot_val(1) <= SS_D(237 downto 230);
+			pot_val(2) <= SS_D(245 downto 238);
+			pot_val(3) <= SS_D(253 downto 246);
+			pot_val(4) <= SS_D(261 downto 254);
+			pot_val(5) <= SS_D(269 downto 262);
+			pot_val(6) <= SS_D(277 downto 270);
+			pot_val(7) <= SS_D(285 downto 278);
+		end if;
 	end process;
 
 	-- dump transistors
@@ -436,6 +531,18 @@ begin
 			end loop;
 
 		end if;
+		if SS_LOAD = '1' then
+			tone_gen_div <= SS_D(128 downto 125);
+			tone_gen_cnt(1) <= SS_D(136 downto 129);
+			tone_gen_cnt(2) <= SS_D(144 downto 137);
+			tone_gen_cnt(3) <= SS_D(152 downto 145);
+			tone_gen_cnt(4) <= SS_D(160 downto 153);
+			tone_gen_zero_t(1) <= SS_D(168 downto 161);
+			tone_gen_zero_t(2) <= SS_D(176 downto 169);
+			tone_gen_zero_t(3) <= SS_D(184 downto 177);
+			tone_gen_zero_t(4) <= SS_D(192 downto 185);
+			chan_done_load <= SS_D(196 downto 193);
+		end if;
 	end process;
 
 	p_tone_generator_mux : process(audctl, tone_gen_div)
@@ -516,6 +623,11 @@ begin
 				end if;
 			end loop;
 		end if;
+		if SS_LOAD = '1' then
+			poly_sel_hp_reg(2 downto 1) <= SS_D(198 downto 197);
+			poly_sel_hp_t1 <= SS_D(202 downto 199);
+			tone_gen_final <= SS_D(206 downto 203);
+		end if;
 	end process;
 
 	p_op_mixer : process
@@ -543,10 +655,13 @@ begin
 			sum   := ('0' & sum12 ) + ('0' & sum34 );
 
 			if (reset = '1') then
-				AUDIO_OUT <= (others=>'0');
+				audio_out_i <= (others=>'0');
 			else
-				AUDIO_OUT <= signed((not sum(sum'left)) & sum(sum'left-1 downto 0) );
+				audio_out_i <= signed((not sum(sum'left)) & sum(sum'left-1 downto 0) );
 			end if;
+		end if;
+		if SS_LOAD = '1' then
+			audio_out_i <= signed(SS_D(212 downto 207));
 		end if;
 	end process;
 

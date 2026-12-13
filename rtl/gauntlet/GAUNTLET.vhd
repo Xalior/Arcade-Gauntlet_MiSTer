@@ -87,10 +87,13 @@ entity FPGA_GAUNTLET is
 		-- 8000-8FFF sound RAM, 9000-97FF colour RAM, 9800-99FF EEPROM,
 		-- A000-A07F 68010 registers, A100-A106 main board registers,
 		-- A200-A209 video registers, A300-A305 sound board registers,
-		-- A400-A414 6502 registers.
+		-- A400-A414 6502 registers, A500-A560 TMS5220, A600-A623 POKEY,
+		-- A700-A7FF YM2151 register shadow, A800-A806 YM2151 shadow state.
 		-- Read data appears on O_SS_Q two I_SS_CLK edges after I_SS_A.
 		-- A register write takes effect on the game clock edges while
 		-- I_SS_LOAD is high; I_SS_LOAD changes only while the clocks are stopped.
+		-- A load keeps I_SS_LOAD high until O_SS_LOAD_BUSY is low, which takes
+		-- some thousands of game clock cycles (JT51_SS.vhd).
 		-- See SAVESTATE.vhd.
 		I_SS_CLK				: in	std_logic := '0';
 		I_SS_A				: in	std_logic_vector(15 downto 0) := (others=>'0');
@@ -98,6 +101,7 @@ entity FPGA_GAUNTLET is
 		I_SS_D				: in	std_logic_vector( 7 downto 0) := (others=>'0');
 		O_SS_Q				: out	std_logic_vector( 7 downto 0);
 		I_SS_LOAD			: in	std_logic := '0';
+		O_SS_LOAD_BUSY		: out	std_logic;
 
 		-- 68010 save and restore, asynchronous: see SS_68K in SAVESTATE.vhd
 		I_SS_PARK			: in	std_logic := '0';
@@ -294,7 +298,8 @@ begin
 		I_SS_WE				=> I_SS_WE,
 		I_SS_D				=> I_SS_D,
 		O_SS_Q				=> slv_SS_AUDIO,
-		I_SS_LOAD			=> I_SS_LOAD
+		I_SS_LOAD			=> I_SS_LOAD,
+		O_SS_BUSY			=> O_SS_LOAD_BUSY
 	);
 
 end RTL;
