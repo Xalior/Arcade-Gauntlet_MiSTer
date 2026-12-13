@@ -17,6 +17,7 @@
 library ieee;
 	use ieee.std_logic_1164.all;
 	use ieee.std_logic_unsigned.all;
+	use ieee.numeric_std.all;
 
 entity SLAPSTIC is
 --	generic (
@@ -28,7 +29,12 @@ entity SLAPSTIC is
 		I_CSn       : in  std_logic;
 		I_A         : in  std_logic_vector(13 downto 0);
 		O_BS        : out std_logic_vector( 1 downto 0);
-		I_SLAP_TYPE : in  integer range 0 to 118 -- slapstic type can be changed dynamically
+		I_SLAP_TYPE : in  integer range 0 to 118; -- slapstic type can be changed dynamically
+
+		-- save state: the bank state, and its saved copy taken while I_SS_LOAD is high
+		I_SS_LOAD   : in  std_logic := '0';
+		I_SS_D      : in  std_logic_vector(15 downto 0) := (others=>'0');
+		O_SS_Q      : out std_logic_vector(15 downto 0)
 	);
 end SLAPSTIC;
 
@@ -578,6 +584,8 @@ begin
 
 	O_BS <= cur_bank;
 
+	O_SS_Q <= std_logic_vector(to_unsigned(slap_sm'pos(state), 4)) & cur_bank & alt_bank & bit_bank & bit_xor & add_bank & sl_ASn_last & init_done;
+
 	-- expand address to 16 bits for easier representation in hex
 	addr <= "00" & I_A;
 
@@ -787,6 +795,17 @@ begin
 					end case;                                                            --		}
 				end if;                                                                 --	}
 			end if;
+		end if;
+
+		if I_SS_LOAD = '1' then
+			state       <= slap_sm'val(to_integer(unsigned(I_SS_D(15 downto 12))));
+			cur_bank    <= I_SS_D(11 downto 10);
+			alt_bank    <= I_SS_D( 9 downto  8);
+			bit_bank    <= I_SS_D( 7 downto  6);
+			bit_xor     <= I_SS_D( 5 downto  4);
+			add_bank    <= I_SS_D( 3 downto  2);
+			sl_ASn_last <= I_SS_D(1);
+			init_done   <= I_SS_D(0);
 		end if;
 	end process;
 

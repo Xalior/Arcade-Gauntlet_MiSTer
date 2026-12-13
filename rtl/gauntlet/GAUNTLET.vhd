@@ -84,13 +84,27 @@ entity FPGA_GAUNTLET is
 
 		-- Save state bus, used only while I_CLK_14M and I_CLK_7M are stopped.
 		-- Byte addresses: 0000-5FFF video RAM, 6000-7FFF work RAM,
-		-- 8000-8FFF sound RAM, 9000-97FF colour RAM, 9800-99FF EEPROM.
+		-- 8000-8FFF sound RAM, 9000-97FF colour RAM, 9800-99FF EEPROM,
+		-- A000-A07F 68010 registers, A100-A106 main board registers,
+		-- A200-A209 video registers, A300-A305 sound board registers,
+		-- A400-A414 6502 registers.
 		-- Read data appears on O_SS_Q two I_SS_CLK edges after I_SS_A.
+		-- A register write takes effect on the game clock edges while
+		-- I_SS_LOAD is high; I_SS_LOAD changes only while the clocks are stopped.
+		-- See SAVESTATE.vhd.
 		I_SS_CLK				: in	std_logic := '0';
 		I_SS_A				: in	std_logic_vector(15 downto 0) := (others=>'0');
 		I_SS_WE				: in	std_logic := '0';
 		I_SS_D				: in	std_logic_vector( 7 downto 0) := (others=>'0');
-		O_SS_Q				: out	std_logic_vector( 7 downto 0)
+		O_SS_Q				: out	std_logic_vector( 7 downto 0);
+		I_SS_LOAD			: in	std_logic := '0';
+
+		-- 68010 save and restore, asynchronous: see SS_68K in SAVESTATE.vhd
+		I_SS_PARK			: in	std_logic := '0';
+		I_SS_CPU_RESET		: in	std_logic := '0';
+		I_SS_RESUME			: in	std_logic := '0';
+		O_SS_PARKED			: out	std_logic;
+		O_SS_BUSY			: out	std_logic
 	);
 end FPGA_GAUNTLET;
 
@@ -187,7 +201,13 @@ begin
 		I_SS_A				=> I_SS_A,
 		I_SS_WE				=> I_SS_WE,
 		I_SS_D				=> I_SS_D,
-		O_SS_Q				=> slv_SS_MAIN
+		O_SS_Q				=> slv_SS_MAIN,
+		I_SS_LOAD			=> I_SS_LOAD,
+		I_SS_PARK			=> I_SS_PARK,
+		I_SS_CPU_RESET		=> I_SS_CPU_RESET,
+		I_SS_RESUME			=> I_SS_RESUME,
+		O_SS_PARKED			=> O_SS_PARKED,
+		O_SS_BUSY			=> O_SS_BUSY
 	);
 
 	u_video : entity work.VIDEO
@@ -234,7 +254,8 @@ begin
 		I_SS_A				=> I_SS_A,
 		I_SS_WE				=> I_SS_WE,
 		I_SS_D				=> I_SS_D,
-		O_SS_Q				=> slv_SS_VIDEO
+		O_SS_Q				=> slv_SS_VIDEO,
+		I_SS_LOAD			=> I_SS_LOAD
 	);
 
 	u_audio : entity work.AUDIO
@@ -272,7 +293,8 @@ begin
 		I_SS_A				=> I_SS_A,
 		I_SS_WE				=> I_SS_WE,
 		I_SS_D				=> I_SS_D,
-		O_SS_Q				=> slv_SS_AUDIO
+		O_SS_Q				=> slv_SS_AUDIO,
+		I_SS_LOAD			=> I_SS_LOAD
 	);
 
 end RTL;

@@ -156,7 +156,13 @@ entity T65 is
     VPA     : out std_logic;
 
     DEBUG   : out T_t65_dbg;
-    NMI_ack : out std_logic
+    NMI_ack : out std_logic;
+
+    -- save state: SS_Q is the register state, and while SS_LOAD is high every
+    -- register takes its value from SS_D on each Clk edge, whatever Enable is
+    SS_LOAD : in  std_logic := '0';
+    SS_D    : in  std_logic_vector(167 downto 0) := (others => '0');
+    SS_Q    : out std_logic_vector(167 downto 0)
   );
 end T65;
 
@@ -241,6 +247,44 @@ architecture rtl of T65 is
   signal NMI_entered    : std_logic;
 
 begin
+  -- save state layout
+  SS_Q( 15 downto   0) <= std_logic_vector(PC);
+  SS_Q( 23 downto  16) <= IR;
+  SS_Q( 31 downto  24) <= std_logic_vector(S(7 downto 0));
+  SS_Q( 39 downto  32) <= PBR;
+  SS_Q( 47 downto  40) <= DBR;
+  SS_Q( 49 downto  48) <= Mode_r;
+  SS_Q(            50) <= BCD_en_r;
+  SS_Q( 55 downto  51) <= std_logic_vector(to_unsigned(T_ALU_OP'pos(ALU_Op_r), 5));
+  SS_Q( 59 downto  56) <= std_logic_vector(to_unsigned(T_Write_Data'pos(Write_Data_r), 4));
+  SS_Q( 61 downto  60) <= std_logic_vector(to_unsigned(T_Set_Addr_To'pos(Set_Addr_To_r), 2));
+  SS_Q(            62) <= WRn_i;
+  SS_Q(            63) <= EF_i;
+  SS_Q(            64) <= MF_i;
+  SS_Q(            65) <= XF_i;
+  SS_Q( 73 downto  66) <= P;
+  SS_Q( 81 downto  74) <= ABC(7 downto 0);
+  SS_Q( 89 downto  82) <= X(7 downto 0);
+  SS_Q( 97 downto  90) <= Y(7 downto 0);
+  SS_Q(            98) <= IRQ_n_o;
+  SS_Q(            99) <= NMI_n_o;
+  SS_Q(           100) <= SO_n_o;
+  SS_Q(108 downto 101) <= BusA_r;
+  SS_Q(116 downto 109) <= BusB;
+  SS_Q(124 downto 117) <= BusB_r;
+  SS_Q(132 downto 125) <= AD;
+  SS_Q(141 downto 133) <= BAL;
+  SS_Q(149 downto 142) <= BAH;
+  SS_Q(157 downto 150) <= DL;
+  SS_Q(           158) <= NMI_entered;
+  SS_Q(161 downto 159) <= MCycle;
+  SS_Q(           162) <= RstCycle;
+  SS_Q(           163) <= IRQCycle;
+  SS_Q(           164) <= NMICycle;
+  SS_Q(           165) <= NMIAct;
+  SS_Q(           166) <= Res_n_i;
+  SS_Q(           167) <= Res_n_d;
+
   NMI_ack <= NMIAct;
 
   -- gate Rdy with read/write to make an "OK, it's really OK to stop the processor
@@ -320,6 +364,10 @@ begin
     elsif Clk'event and Clk = '1' then
       Res_n_i <= Res_n_d;
       Res_n_d <= '1';
+      if SS_LOAD = '1' then
+        Res_n_i <= SS_D(166);
+        Res_n_d <= SS_D(167);
+      end if;
     end if;
   end process;
 
@@ -412,6 +460,22 @@ begin
           end case;
         end if;
       end if;
+      if SS_LOAD = '1' then
+        PC            <= unsigned(SS_D(15 downto 0));
+        IR            <= SS_D(23 downto 16);
+        S(7 downto 0) <= unsigned(SS_D(31 downto 24));
+        PBR           <= SS_D(39 downto 32);
+        DBR           <= SS_D(47 downto 40);
+        Mode_r        <= SS_D(49 downto 48);
+        BCD_en_r      <= SS_D(50);
+        ALU_Op_r      <= T_ALU_OP'val(to_integer(unsigned(SS_D(55 downto 51))));
+        Write_Data_r  <= T_Write_Data'val(to_integer(unsigned(SS_D(59 downto 56))));
+        Set_Addr_To_r <= T_Set_Addr_To'val(to_integer(unsigned(SS_D(61 downto 60))));
+        WRn_i         <= SS_D(62);
+        EF_i          <= SS_D(63);
+        MF_i          <= SS_D(64);
+        XF_i          <= SS_D(65);
+      end if;
     end if;
   end process;
 
@@ -495,6 +559,15 @@ begin
           P(Flag_V) <= '1';
       end if;
 
+      if SS_LOAD = '1' then
+        P               <= SS_D(73 downto 66);
+        ABC(7 downto 0) <= SS_D(81 downto 74);
+        X(7 downto 0)   <= SS_D(89 downto 82);
+        Y(7 downto 0)   <= SS_D(97 downto 90);
+        IRQ_n_o         <= SS_D(98);
+        NMI_n_o         <= SS_D(99);
+        SO_n_o          <= SS_D(100);
+      end if;
     end if;
   end process;
 
@@ -586,6 +659,16 @@ begin
           end if;
         end if;
       end if;
+      if SS_LOAD = '1' then
+        BusA_r      <= SS_D(108 downto 101);
+        BusB        <= SS_D(116 downto 109);
+        BusB_r      <= SS_D(124 downto 117);
+        AD          <= SS_D(132 downto 125);
+        BAL         <= SS_D(141 downto 133);
+        BAH         <= SS_D(149 downto 142);
+        DL          <= SS_D(157 downto 150);
+        NMI_entered <= SS_D(158);
+      end if;
     end if;
   end process;
 
@@ -672,6 +755,13 @@ begin
         if NMI_entered='1' then
           NMIAct <= '0';
         end if;
+      end if;
+      if SS_LOAD = '1' then
+        MCycle   <= SS_D(161 downto 159);
+        RstCycle <= SS_D(162);
+        IRQCycle <= SS_D(163);
+        NMICycle <= SS_D(164);
+        NMIAct   <= SS_D(165);
       end if;
     end if;
   end process;

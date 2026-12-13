@@ -65,7 +65,15 @@ entity MAIN is
 		I_SS_A				: in	std_logic_vector(15 downto 0) := (others=>'0');
 		I_SS_WE				: in	std_logic := '0';
 		I_SS_D				: in	std_logic_vector( 7 downto 0) := (others=>'0');
-		O_SS_Q				: out	std_logic_vector( 7 downto 0)
+		O_SS_Q				: out	std_logic_vector( 7 downto 0);
+		-- registers take their saved values while high (see SAVESTATE.vhd)
+		I_SS_LOAD			: in	std_logic := '0';
+		-- 68010 save and restore, see SS_68K in SAVESTATE.vhd
+		I_SS_PARK			: in	std_logic := '0';
+		I_SS_CPU_RESET		: in	std_logic := '0';
+		I_SS_RESUME			: in	std_logic := '0';
+		O_SS_PARKED			: out	std_logic;
+		O_SS_BUSY			: out	std_logic
 	);
 end MAIN;
 
@@ -231,8 +239,29 @@ architecture RTL of MAIN is
 		slv_SS_12B,
 		slv_SS_EEP_G1,
 		slv_SS_EEP_G2,
-		slv_SS_EEP_V2
+		slv_SS_EEP_V2,
+		slv_SS_68K,
+		slv_SS_REGS,
+		slv_SBDO
 								: std_logic_vector( 7 downto 0) := (others=>'0');
+
+	-- save state: registers at A100-A106, 68010 save area at A000-A07F
+	signal
+		sl_SS_IPL7,
+		sl_SS_DI_EN
+								: std_logic := '0';
+	signal
+		sl_SS_RUN			: std_logic := '1';
+	signal
+		slv_LEDS				: std_logic_vector( 4 downto 1) := (others=>'0');
+	signal
+		slv_SS_DI			: std_logic_vector(15 downto 0) := (others=>'0');
+	signal
+		slv_SS_SLAP_Q,
+		slv_SS_SLAP_D		: std_logic_vector(15 downto 0) := (others=>'0');
+	signal
+		slv_SS_CUR,
+		slv_SS_LD			: std_logic_vector(55 downto 0) := (others=>'0');
 begin
 	O_ADDR		<= slv_cpu_ad(14 downto 1);
 	O_DATA		<= slv_cpu_do;
@@ -248,6 +277,8 @@ begin
 	O_LDSn		<= sl_LDSn;
 	O_UDSn		<= sl_UDSn;
 	sl_VCPU		<= I_VCPU;
+	O_SBD			<= slv_SBDO;
+	O_LEDS		<= slv_LEDS;
 
 	----------------------------
 	-- sheet 2
@@ -267,12 +298,16 @@ begin
 			elsif sl_VBLANKn_last='1' and I_VBLANKn='0' then
 				ctr_11R <= ctr_11R + 1;
 			end if;
+			if I_SS_LOAD = '1' then
+				ctr_11R <= slv_SS_LD(7 downto 4);
+				sl_VBLANKn_last <= slv_SS_LD(15);
+			end if;
 		end if;
 	end process;
 
 	sl_SYSRESn		<= ctr_11R(3);
 --	sl_CPU_HALT		<= ctr_11R(3);		-- softcore CPU doesn't have HALT
-	sl_CPU_RESET	<= sl_SYSRESn;
+	sl_CPU_RESET	<= sl_SYSRESn and sl_SS_RUN;
 
 	-- gates 12N, 14L
 	sl_WHn			<= sl_UDSn or sl_R_Wn;
@@ -292,6 +327,11 @@ begin
 		elsif sl_VCPU_last = '0' and sl_VCPU = '1' then
 			sl_VRDTACK <= not sl_VRAMn_last;
 		end if;
+		if I_SS_LOAD = '1' then
+			sl_VCPU_last  <= slv_SS_LD(14);
+			sl_VRAMn_last <= slv_SS_LD(13);
+			sl_VRDTACK    <= slv_SS_LD(12);
+		end if;
 	end process;
 
 	--	11J gate
@@ -301,9 +341,9 @@ begin
 	sl_DTACKn <= not (sl_VRDTACK or sl_RCO);
 
 	-- interrupt priority
-	slv_IPL(2) <= I_VBKINTn and sl_SNDINTn; -- the open collectors make an AND gate
-	slv_IPL(1) <= sl_SNDINTn;
-	slv_IPL(0) <= '1';
+	slv_IPL(2) <= I_VBKINTn and sl_SNDINTn and not sl_SS_IPL7; -- the open collectors make an AND gate
+	slv_IPL(1) <= sl_SNDINTn and not sl_SS_IPL7;
+	slv_IPL(0) <= not sl_SS_IPL7;
 
 	sl_RCO <= ctr_11N(3) and ctr_11N(2) and ctr_11N(1) and ctr_11N(0) and sl_VPA;
 
@@ -320,6 +360,9 @@ begin
 		-- count
 		elsif sl_VPA = '1' and sl_DTACKn = '1' then
 			ctr_11N <= ctr_11N + 1;
+		end if;
+		if I_SS_LOAD = '1' then
+			ctr_11N <= slv_SS_LD(3 downto 0);
 		end if;
 	end process;
 
@@ -411,7 +454,7 @@ begin
 	port map (
 		CLK			=>	I_MCKR,			-- CLK 7.1591MHz
 		RESET		=>	sl_CPU_RESET,	-- RESET active low
-		HALT		=> sl_SYSRESn,		-- HALT in sync with reset
+		HALT		=> sl_CPU_RESET,	-- HALT in sync with reset
 
 		BERR		=> '0',				-- BERR tied high (inverse logic here)
 		IPL			=>	slv_IPL,		-- IPL
@@ -464,6 +507,9 @@ begin
 		elsif sl_SNDWRn_last = '0' and sl_SNDWRn = '1' then
 				sl_68KBUF <= '1';
 		end if;
+		if I_SS_LOAD = '1' then
+			sl_68KBUF <= slv_SS_LD(11);
+		end if;
 	end process;
 
 	p_13Na : process(I_MCKR, sl_UNLOCKn)
@@ -477,6 +523,10 @@ begin
 			elsif sl_WLn_last = '0' and sl_WLn = '1' then
 				sl_13N9 <= '0';
 			end if;
+			if I_SS_LOAD = '1' then
+				sl_13N9     <= slv_SS_LD(10);
+				sl_WLn_last <= slv_SS_LD(9);
+			end if;
 		end if;
 	end process;
 
@@ -486,7 +536,11 @@ begin
 		wait until rising_edge(I_XCKR);
 		sl_SNDWRn_last <= sl_SNDWRn;
 		if sl_SNDWRn_last = '0' and sl_SNDWRn = '1' then
-			O_SBD <= slv_cpu_do(7 downto 0);
+			slv_SBDO <= slv_cpu_do(7 downto 0);
+		end if;
+		if I_SS_LOAD = '1' then
+			sl_SNDWRn_last <= slv_SS_LD(8);
+			slv_SBDO       <= slv_SS_LD(23 downto 16);
 		end if;
 	end process;
 
@@ -498,6 +552,10 @@ begin
 		if sl_WR68K_last = '0' and I_WR68K = '1' then
 			slv_SBDI <= I_SBD;
 		end if;
+		if I_SS_LOAD = '1' then
+			sl_WR68K_last <= slv_SS_LD(39);
+			slv_SBDI      <= slv_SS_LD(31 downto 24);
+		end if;
 	end process;
 
 	p_13Nb : process
@@ -507,6 +565,9 @@ begin
 			sl_SNDBUF <= '0';
 		elsif sl_WR68K_last = '0' and I_WR68K = '1' then
 			sl_SNDBUF <= '1';
+		end if;
+		if I_SS_LOAD = '1' then
+			sl_SNDBUF <= slv_SS_LD(38);
 		end if;
 	end process;
 
@@ -521,18 +582,22 @@ begin
 		wait until rising_edge(I_MCKR);
 		if sl_SYSRESn = '0' then
 			sl_SNDRESn <= '0';
-			O_LEDS <= (others=>'0');
+			slv_LEDS <= (others=>'0');
 		else
 			if sl_LATCHn = '0' then
 				case slv_cpu_ad(3 downto 1) is
-					when "000" => O_LEDS(1)  <= slv_cpu_do(0);
-					when "001" => O_LEDS(2)  <= slv_cpu_do(0);
-					when "010" => O_LEDS(3)  <= slv_cpu_do(0);
-					when "011" => O_LEDS(4)  <= slv_cpu_do(0);
+					when "000" => slv_LEDS(1) <= slv_cpu_do(0);
+					when "001" => slv_LEDS(2) <= slv_cpu_do(0);
+					when "010" => slv_LEDS(3) <= slv_cpu_do(0);
+					when "011" => slv_LEDS(4) <= slv_cpu_do(0);
 					when "111" => sl_SNDRESn <= slv_cpu_do(0);
 					when others => null;
 				end case;
 			end if;
+		end if;
+		if I_SS_LOAD = '1' then
+			sl_SNDRESn <= slv_SS_LD(37);
+			slv_LEDS   <= slv_SS_LD(35 downto 32);
 		end if;
 	end process;
 
@@ -549,7 +614,11 @@ begin
 		I_CSn	=> sl_SLAPSTK,
 		I_A	=> slv_cpu_ad(14 downto 1),
 		O_BS	=> slv_BS,
-		I_SLAP_TYPE => I_SLAP_TYPE
+		I_SLAP_TYPE => I_SLAP_TYPE,
+
+		I_SS_LOAD => I_SS_LOAD,
+		I_SS_D    => slv_SS_SLAP_D,
+		O_SS_Q    => slv_SS_SLAP_Q
 	);
 
 	p_EEP_14A_G1	: entity work.EEP_14A_G1
@@ -622,7 +691,53 @@ begin
 	sl_SS_EEP_G2 <= sl_SS_EEP when (I_SLAP_TYPE = 106) else '0';
 	sl_SS_EEP_G1 <= sl_SS_EEP when (I_SLAP_TYPE /= 118) and (I_SLAP_TYPE /= 106) else '0';
 
-	O_SS_Q <= slv_SS_11A or slv_SS_11B or slv_SS_12A or slv_SS_12B or slv_SS_EEP_G1 or slv_SS_EEP_G2 or slv_SS_EEP_V2;
+	O_SS_Q <= slv_SS_11A or slv_SS_11B or slv_SS_12A or slv_SS_12B or slv_SS_EEP_G1 or slv_SS_EEP_G2 or slv_SS_EEP_V2 or
+				 slv_SS_68K or slv_SS_REGS;
+
+	-- save state registers
+	slv_SS_CUR <=
+		slv_SS_SLAP_Q &
+		sl_WR68K_last & sl_SNDBUF & sl_SNDRESn & '0' & slv_LEDS &
+		slv_SBDI &
+		slv_SBDO &
+		sl_VBLANKn_last & sl_VCPU_last & sl_VRAMn_last & sl_VRDTACK & sl_68KBUF & sl_13N9 & sl_WLn_last & sl_SNDWRn_last &
+		ctr_11R & ctr_11N;
+	slv_SS_SLAP_D <= slv_SS_LD(55 downto 40);
+
+	u_ss_regs : entity work.SS_REGS
+	generic map (BASE => 16#A100#, BYTES => 7)
+	port map (
+		I_SS_CLK => I_SS_CLK, I_SS_A => I_SS_A, I_SS_WE => I_SS_WE, I_SS_D => I_SS_D, O_SS_Q => slv_SS_REGS,
+		I_CUR    => slv_SS_CUR,
+		O_SAVED  => slv_SS_LD
+	);
+
+	u_ss_68k : entity work.SS_68K
+	port map (
+		I_MCKR      => I_MCKR,
+		I_XCKR      => I_XCKR,
+		I_ADDR      => slv_cpu_ad(23 downto 1),
+		I_ASn       => sl_ASn,
+		I_R_Wn      => sl_R_Wn,
+		I_UDSn      => sl_UDSn,
+		I_LDSn      => sl_LDSn,
+		I_FC        => slv_FC,
+		I_DATA      => slv_cpu_do,
+		O_IPL7      => sl_SS_IPL7,
+		O_DI_EN     => sl_SS_DI_EN,
+		O_DI        => slv_SS_DI,
+		O_RUN       => sl_SS_RUN,
+		I_PARK      => I_SS_PARK,
+		I_CPU_RESET => I_SS_CPU_RESET,
+		I_RESUME    => I_SS_RESUME,
+		O_PARKED    => O_SS_PARKED,
+		O_BUSY      => O_SS_BUSY,
+		I_SS_CLK    => I_SS_CLK,
+		I_SS_A      => I_SS_A,
+		I_SS_WE     => I_SS_WE,
+		I_SS_D      => I_SS_D,
+		O_SS_Q      => slv_SS_68K
+	);
 
 	-- address bus and enable for externally located program ROMs, special case for slapstic
 	O_MP_EN <=
@@ -659,6 +774,7 @@ begin
 
 	-- CPU input data bus mux
 	slv_cpu_di <=
+									  slv_SS_DI when sl_SS_DI_EN='1' else -- save state handler, see SS_68K
 									  I_MP_DATA when sl_R_Wn='1' and sl_13L_Y0 ='0' else -- ROMs 10A/B, 9A/B, 7A/B
 										  I_DATA when sl_R_Wn='1' and sl_VBUSn  ='0' else -- 9E, 10E VID BUS
 			  slv_11A_data & slv_11B_data when sl_R_Wn='1' and sl_13M_Y0 ='0' else -- RAMs 11A/B

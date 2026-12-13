@@ -60,7 +60,9 @@ entity VIDEO is
 		I_SS_A				: in	std_logic_vector(15 downto 0) := (others=>'0');
 		I_SS_WE				: in	std_logic := '0';
 		I_SS_D				: in	std_logic_vector( 7 downto 0) := (others=>'0');
-		O_SS_Q				: out	std_logic_vector( 7 downto 0)
+		O_SS_Q				: out	std_logic_vector( 7 downto 0);
+		-- registers take their saved values while high (see SAVESTATE.vhd)
+		I_SS_LOAD			: in	std_logic := '0'
 	);
 end VIDEO;
 
@@ -237,8 +239,20 @@ architecture RTL of VIDEO is
 								: std_logic := '0';
 	signal
 		slv_SS_VRAM,
-		slv_SS_CRAM
+		slv_SS_CRAM,
+		slv_SS_REGS
 								: std_logic_vector( 7 downto 0) := (others=>'0');
+
+	-- save state registers at A200-A209
+	signal
+		sl_VBKINTn			: std_logic := '1';
+	signal
+		slv_SS_PFHS_Q		: std_logic_vector( 8 downto 0) := (others=>'0');
+	signal
+		slv_SS_SYNGEN_Q	: std_logic_vector(29 downto 0) := (others=>'0');
+	signal
+		slv_SS_CUR,
+		slv_SS_LD			: std_logic_vector(79 downto 0) := (others=>'0');
 begin
 	O_I       <= sl_I;
 	O_R       <= sl_R;
@@ -309,7 +323,21 @@ begin
 
 	sl_SS_VRAM <= '1' when I_SS_A(15) = '0' and I_SS_A(14 downto 13) /= "11" else '0';
 	sl_SS_CRAM <= '1' when I_SS_A(15 downto 11) = "10010" else '0';
-	O_SS_Q     <= slv_SS_VRAM or slv_SS_CRAM;
+	O_SS_Q     <= slv_SS_VRAM or slv_SS_CRAM or slv_SS_REGS;
+
+	slv_SS_CUR <=
+		"0000" & slv_PFV &
+		sl_VERTDLn & sl_HORZDLn & sl_FLBBn & sl_4H & sl_4HD3n & sl_NXLn & sl_GLD & slv_adder_a &
+		sl_NXLDL & slv_VAS & sl_7S7 & sl_VCPU & sl_VBKINTn & sl_VBLANKn_en & slv_SS_PFHS_Q &
+		"00" & slv_SS_SYNGEN_Q;
+
+	u_ss_regs : entity work.SS_REGS
+	generic map (BASE => 16#A200#, BYTES => 10)
+	port map (
+		I_SS_CLK => I_SS_CLK, I_SS_A => I_SS_A, I_SS_WE => I_SS_WE, I_SS_D => I_SS_D, O_SS_Q => slv_SS_REGS,
+		I_CUR    => slv_SS_CUR,
+		O_SAVED  => slv_SS_LD
+	);
 
 	------------------------------------------
 	-- sheet 9 VRAM addr and data bus muxes --
@@ -345,6 +373,12 @@ begin
 		sl_7S7		<= slv_VAS_star(1);
 		slv_VAS(0)	<= slv_VAS_star(0);
 		sl_VCPU		<= slv_VAS_star(0) and slv_VAS_star(1);
+		if I_SS_LOAD = '1' then
+			sl_NXLDL		<= slv_SS_LD(47);
+			slv_VAS		<= slv_SS_LD(46 downto 45);
+			sl_7S7		<= slv_SS_LD(44);
+			sl_VCPU		<= slv_SS_LD(43);
+		end if;
 	end process;
 
 	-- 9D selector SEL 0=A 1=B
@@ -482,6 +516,9 @@ begin
 				slv_PFV	<= slv_PFV + 1;
 			end if;
 		end if;
+		if I_SS_LOAD = '1' then
+			slv_PFV	<= slv_SS_LD(75 downto 64);
+		end if;
 	end process;
 
 	-- 4C, 4K latch
@@ -571,7 +608,11 @@ begin
 
 		O_PFM				=> open,
 		O_PFH				=> slv_PFH(8 downto 3),
-		O_XP				=> slv_PFX
+		O_XP				=> slv_PFX,
+
+		I_SS_LOAD		=> I_SS_LOAD,
+		I_SS_D			=> slv_SS_LD(40 downto 32),
+		O_SS_Q			=> slv_SS_PFHS_Q
 	);
 
 	-- Motion Object Horizontal Line Buffer
@@ -611,6 +652,9 @@ begin
 		wait until rising_edge(I_MCKR);
 		if sl_HSCRLDn = '0' then
 			slv_adder_a	<= not slv_VBD(8 downto 0); -- /PF256LD .. /PF1LD
+		end if;
+		if I_SS_LOAD = '1' then
+			slv_adder_a	<= slv_SS_LD(56 downto 48);
 		end if;
 	end process;
 
@@ -755,6 +799,16 @@ begin
 		sl_4HD3n	<= sl_4HDDn;
 		sl_NXLn	<= sl_NXLn_star;
 		sl_GLD		<= sl_H03;
+
+		if I_SS_LOAD = '1' then
+			sl_VERTDLn	<= slv_SS_LD(63);
+			sl_HORZDLn	<= slv_SS_LD(62);
+			sl_FLBBn		<= slv_SS_LD(61);
+			sl_4H			<= slv_SS_LD(60);
+			sl_4HD3n		<= slv_SS_LD(59);
+			sl_NXLn		<= slv_SS_LD(58);
+			sl_GLD		<= slv_SS_LD(57);
+		end if;
 	end process;
 
 	-- /Q outputs of 5S
@@ -773,14 +827,19 @@ begin
 	p_14M : process(sl_VBKACKn, I_MCKR)
 	begin
 		if sl_VBKACKn = '0' then
-			O_VBKINTn <= '1';
+			sl_VBKINTn <= '1';
 		elsif rising_edge(I_MCKR) then
 			sl_VBLANKn_en <= sl_VBLANKn;
 			if sl_VBLANKn = '0' and  sl_VBLANKn_en = '1' then
-				O_VBKINTn <= '0';
+				sl_VBKINTn <= '0';
+			end if;
+			if I_SS_LOAD = '1' then
+				sl_VBKINTn    <= slv_SS_LD(42);
+				sl_VBLANKn_en <= slv_SS_LD(41);
 			end if;
 		end if;
 	end process;
+	O_VBKINTn <= sl_VBKINTn;
 
 	u_8P : entity work.SYNGEN
 	port map (
@@ -808,7 +867,11 @@ begin
 		O_4HDDn				=> sl_4HDDn,
 		O_NXLn				=> sl_NXLn_star,
 		O_V					=> slv_V,
-		O_H					=> slv_H
+		O_H					=> slv_H,
+
+		I_SS_LOAD			=> I_SS_LOAD,
+		I_SS_D				=> slv_SS_LD(29 downto 0),
+		O_SS_Q				=> slv_SS_SYNGEN_Q
 	);
 
 	-- clock generation, 14.31818 MHz xtal drives F/F

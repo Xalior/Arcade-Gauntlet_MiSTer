@@ -30,7 +30,12 @@ entity PFHS is
 
 		O_PFM    : out std_logic;                    -- PFSC/MO
 		O_PFH    : out std_logic_vector(5 downto 0); -- PF8H..PH256H
-		O_XP     : out std_logic_vector(7 downto 0)  -- PFX
+		O_XP     : out std_logic_vector(7 downto 0); -- PFX
+
+		-- save state: the scroll latch, and its saved copy taken while I_SS_LOAD is high
+		I_SS_LOAD : in  std_logic := '0';
+		I_SS_D    : in  std_logic_vector(8 downto 0) := (others=>'0');
+		O_SS_Q    : out std_logic_vector(8 downto 0)
 	);
 end PFHS;
 
@@ -62,6 +67,7 @@ architecture RTL of PFHS is
 begin
 	O_PFH <= slv_8E_9B;
 	O_XP	<= slv_4D;
+	O_SS_Q <= slv_10F;
 
 	-- 10F and 1B latches
 	p_10F_1B : process
@@ -70,6 +76,9 @@ begin
 		wait until rising_edge(I_CK);
 		if (I_HS = '0') then
 			slv_10F	<= I_D;
+		end if;
+		if I_SS_LOAD = '1' then
+			slv_10F <= I_SS_D;
 		end if;
 	end process;
 

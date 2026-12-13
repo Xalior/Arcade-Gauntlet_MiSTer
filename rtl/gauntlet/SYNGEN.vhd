@@ -44,7 +44,12 @@ entity SYNGEN is
 		O_4HDDn   : out std_logic;
 		O_NXLn    : out std_logic;
 		O_V       : out std_logic_vector(7 downto 0);
-		O_H       : out std_logic_vector(8 downto 0)
+		O_H       : out std_logic_vector(8 downto 0);
+
+		-- save state: the counters and their decodes, and their saved copy taken while I_SS_LOAD is high
+		I_SS_LOAD : in  std_logic := '0';
+		I_SS_D    : in  std_logic_vector(29 downto 0) := (others=>'0');
+		O_SS_Q    : out std_logic_vector(29 downto 0)
 	);
 end SYNGEN;
 
@@ -110,6 +115,9 @@ begin
 	O_VSCK    <= sl_VBLANKn and sl_o13;
 	O_VSYNCn  <= slv_5E_data(1);
 
+	O_SS_Q    <= slv_hcnt & slv_vcnt & sl_VRESn & sl_3A5 & sl_VBLANKn & sl_2HDLn & sl_4HDLn & sl_4HDDn &
+					 sl_NXLn & sl_C2 & sl_C1 & sl_C0 & sl_LMPDn & sl_HBLANKn & sl_HSYNCn;
+
 	p_7A_7D_7E : process
 	begin
 		wait until rising_edge(I_CK);
@@ -127,6 +135,19 @@ begin
 		sl_LMPDn   <= not sl_o15;
 		sl_HBLANKn <= not sl_o14;
 		sl_HSYNCn  <= not sl_o13;
+
+		if I_SS_LOAD = '1' then
+			sl_2HDLn   <= I_SS_D( 9);
+			sl_4HDLn   <= I_SS_D( 8);
+			sl_4HDDn   <= I_SS_D( 7);
+			sl_NXLn    <= I_SS_D( 6);
+			sl_C2      <= I_SS_D( 5);
+			sl_C1      <= I_SS_D( 4);
+			sl_C0      <= I_SS_D( 3);
+			sl_LMPDn   <= I_SS_D( 2);
+			sl_HBLANKn <= I_SS_D( 1);
+			sl_HSYNCn  <= I_SS_D( 0);
+		end if;
 	end process;
 
 	slv_5E_addr <= sl_3A5 & (slv_vcnt(7) and slv_vcnt(6)) & slv_vcnt(5 downto 0);
@@ -155,6 +176,14 @@ begin
 			sl_VBLANKn <= not slv_5E_data(3); -- F/F 5B output 5
 		else
 			slv_hcnt <= slv_hcnt + 1;
+		end if;
+
+		if I_SS_LOAD = '1' then
+			slv_hcnt   <= I_SS_D(29 downto 21);
+			slv_vcnt   <= I_SS_D(20 downto 13);
+			sl_VRESn   <= I_SS_D(12);
+			sl_3A5     <= I_SS_D(11);
+			sl_VBLANKn <= I_SS_D(10);
 		end if;
 	end process;
 

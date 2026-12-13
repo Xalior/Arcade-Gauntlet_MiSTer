@@ -51,7 +51,10 @@ entity AUDIO is
 		I_SS_A				: in	std_logic_vector(15 downto 0) := (others=>'0');
 		I_SS_WE				: in	std_logic := '0';
 		I_SS_D				: in	std_logic_vector( 7 downto 0) := (others=>'0');
-		O_SS_Q				: out	std_logic_vector( 7 downto 0)
+		O_SS_Q				: out	std_logic_vector( 7 downto 0);
+		-- registers take their saved values while high (see SAVESTATE.vhd);
+		-- the sound CPU bus strobes are held off meanwhile
+		I_SS_LOAD			: in	std_logic := '0'
 	);
 end AUDIO;
 
@@ -184,8 +187,22 @@ architecture RTL of AUDIO is
 								: std_logic := '0';
 	signal
 		slv_SS_16M,
-		slv_SS_16N
+		slv_SS_16N,
+		slv_SS_REGS,
+		slv_SS_T65
 								: std_logic_vector( 7 downto 0) := (others => '0');
+
+	-- save state registers at A300-A305, 6502 registers at A400-A414
+	signal
+		sl_CCTR1n,
+		sl_CCTR2n
+								: std_logic := '0';
+	signal
+		slv_SS_CUR,
+		slv_SS_LD			: std_logic_vector( 47 downto 0) := (others => '0');
+	signal
+		slv_SS_T65_CUR,
+		slv_SS_T65_LD		: std_logic_vector(167 downto 0) := (others => '0');
 begin
 	p_volmux : process
 	begin
@@ -220,6 +237,10 @@ begin
 		-- use 1H and 2H to create a short clock enable for the 7MHz master clock
 		sl_CPU_ena <= I_1H and (not I_2H);
 		sl_PHI2 <= sl_CPU_ena;
+		if I_SS_LOAD = '1' then
+			sl_CPU_ena <= slv_SS_LD(7);
+			sl_PHI2    <= slv_SS_LD(6);
+		end if;
 	end process;
 
 	sl_MCKF <= not I_MCKR;
@@ -244,7 +265,11 @@ begin
 		A			=> slv_SBA,				-- out, address
 		DO			=> slv_SBDO,			-- out, data
 		R_W_n		=> sl_SBR_Wn,			-- out, read /write
-		SYNC		=> open				-- out, sync
+		SYNC		=> open,				-- out, sync
+
+		SS_LOAD	=> I_SS_LOAD,
+		SS_D		=> slv_SS_T65_LD,
+		SS_Q		=> slv_SS_T65_CUR
 	);
 
 	O_SBD   <= slv_SBDO;
@@ -267,6 +292,9 @@ begin
 			else slv_SBDI <= (others=>'Z'); -- FIXME
 			end if;
 		end if;
+		if I_SS_LOAD = '1' then
+			slv_SBDI <= slv_SS_LD(15 downto 8);
+		end if;
 	end process;
 
 	p_RAM_16N : entity work.RAM_2K8 port map (I_MCKR => sl_MCKF, I_EN => sl_RAM_16N_CS, I_WR => sl_SWR, I_ADDR => slv_SBA(10 downto 0), I_DATA => slv_SBDO, O_DATA => slv_16N_RAM_data,
@@ -276,7 +304,31 @@ begin
 
 	sl_SS_16M <= '1' when I_SS_A(15 downto 11) = "10000" else '0';
 	sl_SS_16N <= '1' when I_SS_A(15 downto 11) = "10001" else '0';
-	O_SS_Q    <= slv_SS_16M or slv_SS_16N;
+	O_SS_Q    <= slv_SS_16M or slv_SS_16N or slv_SS_REGS or slv_SS_T65;
+
+	slv_SS_CUR <=
+		"00000" & slv_YM_vol &
+		slv_SM_vol & slv_PM_vol & sl_CCTR1n & sl_CCTR2n &
+		sl_YAMRESn & sl_SPHWRRn & sl_SPHRESn & sl_SQUEAKn & sph_ctr &
+		slv_TMS_data &
+		slv_SBDI &
+		sl_CPU_ena & sl_PHI2 & sl_32V_last & sl_SNDIRQn & sl_VOICEn_last & sl_MIXn_last & "00";
+
+	u_ss_regs : entity work.SS_REGS
+	generic map (BASE => 16#A300#, BYTES => 6)
+	port map (
+		I_SS_CLK => I_SS_CLK, I_SS_A => I_SS_A, I_SS_WE => I_SS_WE, I_SS_D => I_SS_D, O_SS_Q => slv_SS_REGS,
+		I_CUR    => slv_SS_CUR,
+		O_SAVED  => slv_SS_LD
+	);
+
+	u_ss_t65 : entity work.SS_REGS
+	generic map (BASE => 16#A400#, BYTES => 21)
+	port map (
+		I_SS_CLK => I_SS_CLK, I_SS_A => I_SS_A, I_SS_WE => I_SS_WE, I_SS_D => I_SS_D, O_SS_Q => slv_SS_T65,
+		I_CUR    => slv_SS_T65_CUR,
+		O_SAVED  => slv_SS_T65_LD
+	);
 
 	sl_ROM_16S_CS	<= not sl_14L4;	-- @8000-FFFF
 	sl_ROM_16R_CS	<= not sl_13L5;	-- @4000-7FFF
@@ -304,7 +356,7 @@ begin
 	sl_MUSICn		<= sl_14P7 or (     slv_SBA(5))  or ( not slv_SBA(4)); -- Y1 @1810
 	sl_POKEYn		<= sl_14P7 or (     slv_SBA(5))  or (     slv_SBA(4)); -- Y0 @1800
 
-	sl_POKEY_cs		<= not sl_POKEYn;
+	sl_POKEY_cs		<= not sl_POKEYn and not I_SS_LOAD;
 
 	-- 12R
 	sl_SIORDn		<= (not sl_B02) or sl_14P6 or ( not slv_SBA(5)) or ( not slv_SBA(4) or ( not sl_SBR_Wn )); -- Y7 @1030 RD
@@ -326,6 +378,10 @@ begin
 		elsif sl_32V_last = '0' and I_32V = '1' then
 			sl_SNDIRQn <= not I_VBLANKn;
 		end if;
+		if I_SS_LOAD = '1' then
+			sl_32V_last <= slv_SS_LD(5);
+			sl_SNDIRQn  <= slv_SS_LD(4);
+		end if;
 	end process;
 
 	-- 16T/U simplified addressable latch
@@ -337,8 +393,8 @@ begin
 			sl_SPHWRRn		<= '0';
 			sl_SPHRESn		<= '0';
 			sl_SQUEAKn		<= '0';
-			O_CCTR1n			<= '0';
-			O_CCTR2n			<= '0';
+			sl_CCTR1n		<= '0';
+			sl_CCTR2n		<= '0';
 		else
 			if sl_SIOWRn = '0' then
 				case slv_SBA(2 downto 0) is
@@ -346,13 +402,23 @@ begin
 					when "001" => sl_SPHWRRn	<=     slv_SBDO(7); -- @1031
 					when "010" => sl_SPHRESn	<=     slv_SBDO(7); -- @1032
 					when "011" => sl_SQUEAKn	<=     slv_SBDO(7); -- @1033
-					when "100" => O_CCTR1n		<= not slv_SBDO(7); -- @1034 (inverted by Q17)
-					when "101" => O_CCTR2n		<= not slv_SBDO(7); -- @1035 (inverted by Q18)
+					when "100" => sl_CCTR1n		<= not slv_SBDO(7); -- @1034 (inverted by Q17)
+					when "101" => sl_CCTR2n		<= not slv_SBDO(7); -- @1035 (inverted by Q18)
 					when others => null;
 				end case;
 			end if;
 		end if;
+		if I_SS_LOAD = '1' then
+			sl_CCTR1n  <= slv_SS_LD(33);
+			sl_CCTR2n  <= slv_SS_LD(32);
+			sl_YAMRESn <= slv_SS_LD(31);
+			sl_SPHWRRn <= slv_SS_LD(30);
+			sl_SPHRESn <= slv_SS_LD(29);
+			sl_SQUEAKn <= slv_SS_LD(28);
+		end if;
 	end process;
+	O_CCTR1n <= sl_CCTR1n;
+	O_CCTR2n <= sl_CCTR2n;
 
 	-- gate 14N
 	sl_SPHWRn	<= sl_SPHWRRn and sl_SPHRESn;
@@ -362,7 +428,7 @@ begin
 	sl_SRDn		<= not (sl_B02 and sl_SBR_Wn);
 	sl_SWR		<= not sl_SWRn;
 	sl_SBW_Rn	<= not sl_SBR_Wn;
-	sl_B02		<= sl_PHI2;
+	sl_B02		<= sl_PHI2 and not I_SS_LOAD;
 
 	-------------
 	-- sheet 6 --
@@ -381,6 +447,9 @@ begin
 				sph_ctr <= sph_ctr + 1;
 			end if;
 --		end if;
+		if I_SS_LOAD = '1' then
+			sph_ctr <= slv_SS_LD(27 downto 24);
+		end if;
 	end process;
 
 	-- generate TMS5220 clock enable
@@ -393,6 +462,10 @@ begin
 		sl_VOICEn_last <= sl_VOICEn;
 		if sl_VOICEn_last = '0' and sl_VOICEn = '1' then
 			slv_TMS_data <= slv_SBDO;
+		end if;
+		if I_SS_LOAD = '1' then
+			sl_VOICEn_last <= slv_SS_LD(3);
+			slv_TMS_data   <= slv_SS_LD(23 downto 16);
 		end if;
 	end process;
 
@@ -409,6 +482,12 @@ begin
 				slv_SM_vol <= slv_SBDO(7 downto 5);
 				slv_PM_vol <= slv_SBDO(4 downto 3) & slv_SBDO(3); -- PM0 and PM1 are connected together by R132
 				slv_YM_vol <= slv_SBDO(2 downto 0);
+			end if;
+			if I_SS_LOAD = '1' then
+				sl_MIXn_last <= slv_SS_LD(2);
+				slv_SM_vol   <= slv_SS_LD(39 downto 37);
+				slv_PM_vol   <= slv_SS_LD(36 downto 34);
+				slv_YM_vol   <= slv_SS_LD(42 downto 40);
 			end if;
 		end if;
 	end process;
